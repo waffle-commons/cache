@@ -23,6 +23,7 @@
     "require": {
         "php": "^8.5.12",
         "waffle-commons/contracts": "self.version",
+        "waffle-commons/utils": "self.version",
         "predis/predis": "^3.7.1"
     },
     "require-dev": {

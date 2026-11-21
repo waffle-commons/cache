@@ -12,6 +12,7 @@ use Waffle\Commons\Cache\Trait\StampedeAwareTrait;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use Waffle\Commons\Contracts\Cache\StampedeProtectionInterface;
+use Waffle\Commons\Utils\File\AtomicFile;
 
 /**
  * Filesystem-backed PSR-16 cache (RFC-013 §3.1).
@@ -240,13 +241,13 @@ final readonly class FileCache implements CacheInterface, StampedeProtectionInte
             return false;
         }
 
-        $tmp = $path . '.' . bin2hex(random_bytes(6)) . '.tmp';
-        if (!$this->attempt(fn(): bool => file_put_contents($tmp, $payload, LOCK_EX) !== false)) {
+        // Whole or not at all, owner-only, under an exclusive lock (utils' AtomicFile: an unpredictable temporary
+        // name, removed on failure, the mode set before the file appears).
+        try {
+            return AtomicFile::write($path, $payload, mode: 0o600, lock: true);
+        } catch (\Random\RandomException) {
             return false;
         }
-        $this->attempt(fn(): bool => chmod($tmp, 0o600));
-
-        return $this->attempt(fn(): bool => rename($tmp, $path));
     }
 
     /**

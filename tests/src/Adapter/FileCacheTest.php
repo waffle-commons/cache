@@ -38,6 +38,16 @@ final class FileCacheTest extends AbstractTestCase
         static::assertSame(['name' => 'Alice'], new FileCache($this->dir)->get('user.42'));
     }
 
+    public function testAValueThatCannotBeEncodedIsNotStoredAndLeavesNoFile(): void
+    {
+        $cache = new FileCache($this->dir);
+
+        static::assertFalse($cache->set('bad', "invalid \xB1\x31 utf-8"), 'Invalid UTF-8 cannot be encoded.');
+        static::assertNull($cache->get('bad'));
+        $leftovers = glob($this->dir . '/*/*.tmp');
+        static::assertSame([], $leftovers === false ? [] : $leftovers, 'No temporary file is left.');
+    }
+
     public function testDeleteAndClear(): void
     {
         $cache = new FileCache($this->dir);
