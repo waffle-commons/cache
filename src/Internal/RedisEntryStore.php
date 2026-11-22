@@ -24,6 +24,18 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  */
 final readonly class RedisEntryStore
 {
+    /**
+     * GET and PTTL in one atomic round trip. A missing key returns an empty list (a Lua nil
+     * ends the reply), so a payload never comes back without the TTL it had at that instant.
+     */
+    private const string READ_WITH_TTL = <<<'LUA'
+        local payload = redis.call('GET', KEYS[1])
+        if not payload then
+            return {}
+        end
+        return {payload, redis.call('PTTL', KEYS[1])}
+        LUA;
+
     public function __construct(
         #[WorkerSafe(
             reason: 'shared Redis connection: set()/setex() write through it to the backend; the property is readonly',
@@ -38,6 +50,27 @@ final readonly class RedisEntryStore
         $raw = $this->run(fn() => $this->client->get($this->prefix . $key));
 
         return is_string($raw) ? $raw : null;
+    }
+
+    /**
+     * The payload and the milliseconds Redis still gives it (null = the key has no expiry),
+     * or null on a miss. Redis's TTL is the entry's only expiry, so no host clock is read.
+     *
+     * @return array{payload: string, ttlMs: int|null}|null
+     */
+    public function readWithTtl(string $key): ?array
+    {
+        $reply = $this->run(fn() => $this->client->eval(self::READ_WITH_TTL, 1, $this->prefix . $key));
+        if (!is_array($reply)) {
+            return null;
+        }
+        $payload = $reply[0] ?? null;
+        $ttlMs = $reply[1] ?? null;
+        if (!is_string($payload) || !is_int($ttlMs) || $ttlMs === -2) {
+            return null;
+        }
+
+        return ['payload' => $payload, 'ttlMs' => $ttlMs < 0 ? null : $ttlMs];
     }
 
     /**

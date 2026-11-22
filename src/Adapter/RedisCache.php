@@ -6,6 +6,7 @@ namespace Waffle\Commons\Cache\Adapter;
 
 use DateInterval;
 use Predis\Client as PredisClient;
+use Psr\Clock\ClockInterface;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
 use Waffle\Commons\Cache\Internal\EntryCodec;
 use Waffle\Commons\Cache\Internal\Expiry;
@@ -17,6 +18,7 @@ use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use Waffle\Commons\Contracts\Cache\StampedeProtectionInterface;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
+use Waffle\Commons\Utils\Clock\SystemClock;
 
 /**
  * Redis-backed PSR-16 cache (RFC-013 §3.1).
@@ -29,7 +31,11 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  * refused (`set()` returns false), the same as from ArrayCache and FileCache.
  *
  * A TTL of zero or less deletes the key (PSR-16), as the other adapters do; a
- * positive one becomes the key's Redis expiry (SETEX).
+ * positive one becomes the key's Redis expiry (SETEX). Redis's TTL is the only
+ * expiry an entry has: `get()`, `getMultiple()`, `has()` and `compute()` all
+ * follow it, so an EXPIRE from another writer is honoured and no host clock (the
+ * writer's or the reader's) decides when an entry ends. The injected clock only
+ * turns a `DateInterval` TTL into seconds.
  *
  * Key prefix lets multiple Waffle apps share the same Redis instance without
  * collisions: e.g. `app:cache:user:42`.
@@ -47,13 +53,17 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
 
     private RedisEntryStore $store;
 
+    private ClockInterface $clock;
+
     public function __construct(
         PredisClient $client,
         string $prefix = 'waffle:cache:',
         private ?int $defaultTtl = null,
         ?ConnectionTrackerInterface $tracker = null,
+        ?ClockInterface $clock = null,
     ) {
         $this->store = new RedisEntryStore($client, $prefix, $tracker);
+        $this->clock = $clock ?? new SystemClock();
     }
 
     /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
@@ -65,7 +75,7 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
         $raw = $this->store->read($key);
         $entry = $raw === null ? null : EntryCodec::decode($raw);
 
-        return $entry === null || Expiry::isPast($entry['expires'], time()) ? $default : $entry['value'];
+        return $entry === null ? $default : $entry['value'];
     }
 
     /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
@@ -74,9 +84,9 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
     {
         KeyValidator::assertValid($key);
 
-        $now = time();
+        $now = $this->clock->now()->getTimestamp();
         $expires = Expiry::at($ttl, $this->defaultTtl, $now);
-        $payload = EntryCodec::encode(['value' => $value, 'expires' => $expires, 'delta' => 0.0]);
+        $payload = EntryCodec::encode(['value' => $value, 'expires' => null, 'delta' => 0.0]);
         if ($payload === null && !Expiry::isPast($expires, $now)) {
             return false;
         }
@@ -112,13 +122,12 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
             return [];
         }
 
-        $now = time();
         $result = [];
         $payloads = $this->store->readMany($validated);
         foreach ($validated as $i => $key) {
             $raw = $payloads[$i] ?? null;
             $entry = $raw === null ? null : EntryCodec::decode($raw);
-            $result[$key] = $entry === null || Expiry::isPast($entry['expires'], $now) ? $default : $entry['value'];
+            $result[$key] = $entry === null ? $default : $entry['value'];
         }
         return $result;
     }
@@ -157,27 +166,26 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
     {
         KeyValidator::assertValid($key);
 
-        $raw = $this->store->read($key);
-        $entry = $raw === null ? null : EntryCodec::decode($raw);
-        $now = time();
-        if (
-            $entry !== null
-            && !Expiry::isPast($entry['expires'], $now)
-            && !$this->xfetchShouldRecompute($entry['expires'] ?? PHP_INT_MAX, $entry['delta'], $beta)
-        ) {
-            return $entry['value'];
+        $read = $this->store->readWithTtl($key);
+        $entry = $read === null ? null : EntryCodec::decode($read['payload']);
+        if ($read !== null && $entry !== null) {
+            // The remaining TTL, measured by Redis, placed on this host's own clock: skew-free.
+            $expiresAt = $read['ttlMs'] === null ? INF : microtime(true) + ($read['ttlMs'] / 1000);
+            if (!$this->xfetchShouldRecompute($expiresAt, $entry['delta'], $beta)) {
+                return $entry['value'];
+            }
         }
 
         $start = microtime(true);
         $value = $callback();
         $duration = microtime(true) - $start;
 
-        $expires = $now + $ttl;
-        $payload = EntryCodec::encode(['value' => $value, 'expires' => $expires, 'delta' => $duration]);
+        $payload = EntryCodec::encode(['value' => $value, 'expires' => null, 'delta' => $duration]);
         if ($payload === null) {
             $this->store->remove([$key]);
         } else {
-            $this->store->write($key, $payload, $expires, $now);
+            $now = $this->clock->now()->getTimestamp();
+            $this->store->write($key, $payload, $now + $ttl, $now);
         }
 
         return $value;

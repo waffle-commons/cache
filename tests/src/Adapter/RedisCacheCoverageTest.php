@@ -148,7 +148,7 @@ final class RedisCacheCoverageTest extends AbstractTestCase
 
     public function testComputeWrapsPredisException(): void
     {
-        $client = $this->failingClient('get');
+        $client = $this->failingClient('eval');
         $this->expectException(CacheBackendUnavailableException::class);
         new RedisCache($client)->compute('k', static fn(): string => 'x', ttl: 60);
     }

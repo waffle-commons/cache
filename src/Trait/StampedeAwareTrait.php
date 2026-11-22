@@ -29,11 +29,11 @@ trait StampedeAwareTrait
      * Returns true when the cached entry is "about to expire" by XFetch's
      * probabilistic test and the worker should re-execute the callback now.
      *
-     * @param int   $expiresAt Absolute Unix timestamp when this entry would expire.
+     * @param float $expiresAt Absolute Unix timestamp (fractional seconds allowed) when this entry would expire.
      * @param float $delta     Recorded compute time (seconds, may be fractional).
      * @param float $beta      XFetch tuning factor (>= 0). `0.0` disables early recompute.
      */
-    private function xfetchShouldRecompute(int $expiresAt, float $delta, float $beta): bool
+    private function xfetchShouldRecompute(float $expiresAt, float $delta, float $beta): bool
     {
         if ($beta <= 0.0) {
             return false;

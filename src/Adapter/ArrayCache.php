@@ -15,8 +15,8 @@ use Waffle\Commons\Contracts\Service\ResettableInterface;
 /**
  * In-memory, worker-scoped PSR-16 cache (RFC-013 §3.1).
  *
- * Lifecycle: lives for one FrankenPHP worker iteration. Extremely fast — direct
- * array lookups — but useless across requests/workers. Pair with a persistent
+ * Lifecycle: lives for one FrankenPHP worker iteration. Fast (an array lookup,
+ * then the JSON decode every adapter does) but useless across requests/workers. Pair with a persistent
  * adapter (File/Redis) via a layered cache strategy if cross-worker visibility
  * is required.
  *

@@ -277,6 +277,8 @@ final class AdapterParityTest extends AbstractTestCase
                     'setex' => $this->fakeSetex($arguments[0], $arguments[1], $arguments[2]),
                     'exists' => array_key_exists($this->fakeStr($arguments[0]), $this->data) ? 1 : 0,
                     'ttl' => $this->fakeTtl($this->fakeStr($arguments[0])),
+                    // RedisEntryStore's one script: GET then PTTL, an empty reply on a miss.
+                    'eval' => $this->fakeReadWithTtl($this->fakeStr($arguments[2])),
                     'del' => $this->fakeDel($this->fakeList($arguments[0])),
                     'scan' => [0, array_values(array_filter(array_keys($this->data), fn(string $k): bool => fnmatch(
                         $this->fakeStr($arguments[1]['MATCH'] ?? '*'),
@@ -310,6 +312,17 @@ final class AdapterParityTest extends AbstractTestCase
                 $expiresAt = $this->data[$key][1];
 
                 return $expiresAt === null ? -1 : $expiresAt - time();
+            }
+
+            /** @return list<string|int> */
+            private function fakeReadWithTtl(string $key): array
+            {
+                if (!array_key_exists($key, $this->data)) {
+                    return [];
+                }
+                $ttl = $this->fakeTtl($key);
+
+                return [$this->data[$key][0], $ttl < 0 ? $ttl : $ttl * 1000];
             }
 
             /** @param list<string> $keys */
