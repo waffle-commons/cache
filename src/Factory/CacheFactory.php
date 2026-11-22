@@ -93,8 +93,7 @@ final class CacheFactory
     private function createRedis(#[\SensitiveParameter] array $options): RedisCache
     {
         $dsn = $options['dsn'] ?? null;
-        $parsed = is_string($dsn) && $dsn !== '' ? Parameters::parse($dsn) : [];
-        $parameters = (is_array($parsed) ? $parsed : [])
+        $parameters = (is_string($dsn) && $dsn !== '' ? self::parseDsn($dsn) : [])
         + [
             'timeout' => self::REDIS_TIMEOUT,
             'read_write_timeout' => self::REDIS_TIMEOUT,
@@ -108,6 +107,33 @@ final class CacheFactory
             defaultTtl: $this->intOrNull($options, 'default_ttl'),
             tracker: $this->tracker,
         );
+    }
+
+    /**
+     * Predis's own refusal quotes the URI, password included, so it is replaced, not chained:
+     * the message names no part of the DSN and the trace starts here, where the DSN is a
+     * sensitive argument.
+     *
+     * @return array<string, scalar|null> the connection parameters (a list-valued query parameter is dropped).
+     * @throws InvalidArgumentException When Predis cannot parse the DSN.
+     */
+    private static function parseDsn(#[\SensitiveParameter] string $dsn): array
+    {
+        try {
+            $parsed = Parameters::parse($dsn);
+        } catch (InvalidArgumentException) {
+            throw new InvalidArgumentException(
+                'Invalid Redis DSN for the cache: Predis cannot parse it (the DSN is not shown, it may carry a password).',
+            );
+        }
+        $parameters = [];
+        foreach (is_array($parsed) ? $parsed : [] as $name => $value) {
+            if (is_string($name) && (is_scalar($value) || $value === null)) {
+                $parameters[$name] = $value;
+            }
+        }
+
+        return $parameters;
     }
 
     /** @param array<string, mixed> $options */

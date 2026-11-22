@@ -175,6 +175,26 @@ final class CacheFactoryTest extends AbstractTestCase
         static::assertSame('value', $cache->get('lasting'));
     }
 
+    /** Predis names the DSN it refuses, password included: the factory's exception names none of it. */
+    public function testARefusedDsnNeverReachesTheMessageOrTheTrace(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            new CacheFactory()->create(Constant::BACKEND_REDIS, ['dsn' => 'redis://:Pa55w0rdXyz@host:99999999']);
+            static::fail('An invalid DSN must be refused.');
+        } catch (\InvalidArgumentException $e) {
+            $text = $e->getMessage() . "\n" . $e->getTraceAsString();
+            foreach (['Pa55w0rdXyz', 'Pa55', 'w0rd', 'Xyz', 'redis://', 'host:99999999'] as $fragment) {
+                static::assertStringNotContainsString($fragment, $text);
+            }
+            static::assertNull($e->getPrevious());
+            static::assertStringContainsString('Redis', $e->getMessage());
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
+        }
+    }
+
     /** The options carry the Redis DSN, password included: no trace frame may hold them. */
     public function testATraceNeverHoldsTheOptions(): void
     {
@@ -193,7 +213,7 @@ final class CacheFactoryTest extends AbstractTestCase
                 $args = $frame['args'] ?? [];
                 static::assertInstanceOf(\SensitiveParameterValue::class, end($args));
             }
-            static::assertSame(['createRedis', 'create'], $functions);
+            static::assertSame(['parseDsn', 'createRedis', 'create'], $functions);
         } finally {
             ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
         }
