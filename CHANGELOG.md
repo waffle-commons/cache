@@ -32,6 +32,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
 - `CacheFactory` is a `final readonly` class; its constructor and `create()` are unchanged (M-kernel-06).
+- `RedisCache::compute()` reads through a Lua script (EVAL), so the Redis ACL must allow scripting for the cache's user; an entry another writer made permanent (PERSIST) is reused until it is deleted.
 
 ## [0.1.0-beta7] — 2026-11
 
