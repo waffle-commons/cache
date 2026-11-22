@@ -174,4 +174,28 @@ final class CacheFactoryTest extends AbstractTestCase
         $cache->set('lasting', 'value');
         static::assertSame('value', $cache->get('lasting'));
     }
+
+    /** The options carry the Redis DSN, password included: no trace frame may hold them. */
+    public function testATraceNeverHoldsTheOptions(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            new CacheFactory()->create(Constant::BACKEND_REDIS, ['dsn' => 'redis://:s3cret@host:99999999']);
+            static::fail('An invalid DSN must be refused.');
+        } catch (\InvalidArgumentException $e) {
+            $functions = [];
+            foreach ($e->getTrace() as $frame) {
+                if (($frame['class'] ?? '') !== CacheFactory::class) {
+                    continue;
+                }
+                $functions[] = $frame['function'];
+                $args = $frame['args'] ?? [];
+                static::assertInstanceOf(\SensitiveParameterValue::class, end($args));
+            }
+            static::assertSame(['createRedis', 'create'], $functions);
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
+        }
+    }
 }

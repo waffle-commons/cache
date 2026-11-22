@@ -18,6 +18,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-kernel-16: `ArrayCache::has()` no longer reads a stored `'__waffle_cache_miss__'` string as a miss.
 - M-kernel-14: `FileCache::clear()` returns false when a file or directory could not be removed.
 - M-kernel-17: with a DIAG-03 tracker wired, `RedisCache` closes the connection it marks open when each command returns, so the orphaned-connection listener no longer reports it at the end of every request.
+- M-kernel-05: `CacheFactory::create()` marks its `$options` `#[\SensitiveParameter]`, so a stack trace's arguments never carry the Redis DSN and its password.
 
 ### Changed
 - M-kernel-27: the three adapters store values through one JSON codec. `ArrayCache` now returns an object as an associative array and refuses a value JSON cannot encode (`set()` returns false), as File and Redis did; a float keeps its type (`1.0` came back as `1` from File and Redis).

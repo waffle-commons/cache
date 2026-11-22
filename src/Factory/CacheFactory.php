@@ -45,6 +45,9 @@ final class CacheFactory
     ) {}
 
     /**
+     * `$options` is a `#[\SensitiveParameter]`: the Redis DSN routinely carries a password, so no
+     * stack trace shows the argument.
+     *
      * @param array<string, mixed> $options Adapter-specific configuration.
      *   - array  : `default_ttl?: int`
      *   - file   : `directory: string` (required), `default_ttl?: int`
@@ -56,7 +59,7 @@ final class CacheFactory
      *                                          (e.g. missing required option, unreachable storage).
      * @throws InvalidArgumentException         When `$adapter` is not a supported identifier.
      */
-    public function create(string $adapter, array $options = []): CacheInterface
+    public function create(string $adapter, #[\SensitiveParameter] array $options = []): CacheInterface
     {
         return match ($adapter) {
             Constant::BACKEND_ARRAY => new ArrayCache(defaultTtl: $this->intOrNull($options, 'default_ttl')),
@@ -87,7 +90,7 @@ final class CacheFactory
     }
 
     /** @param array<string, mixed> $options */
-    private function createRedis(array $options): RedisCache
+    private function createRedis(#[\SensitiveParameter] array $options): RedisCache
     {
         $dsn = $options['dsn'] ?? null;
         $parsed = is_string($dsn) && $dsn !== '' ? Parameters::parse($dsn) : [];
