@@ -12,6 +12,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-02 (MEDIUM, queue).
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
+- S-A03-04 (LOW, cache).
 
 ### Fixed
 - M-kernel-13: `RedisCache` deletes the key on a TTL of zero or less, as PSR-16 requires and the other adapters already did (a negative int, a past `DateInterval`, an expired PSR-6 item, `compute(..., ttl: 0)`); it stored the entry with no expiry.

@@ -21,7 +21,7 @@
     ],
     "minimum-stability": "stable",
     "require": {
-        "php": "^8.5.12",
+        "php": "^8.5.13",
         "waffle-commons/contracts": "self.version",
         "waffle-commons/utils": "self.version",
         "predis/predis": "^3.7.1"
