@@ -122,6 +122,28 @@ final class CacheFactoryTest extends AbstractTestCase
         static::assertSame('4', $parameters['read_write_timeout'] ?? null);
     }
 
+    /**
+     * The DSN's nested options (TLS: `ssl[cafile]`, `ssl[verify_peer]`) reach the client as Predis parsed them; the
+     * parse that keeps the password out of a refusal must not drop them (a private CA would then be refused).
+     */
+    public function testTheTlsOptionsOfTheDsnAreKept(): void
+    {
+        $cache = new CacheFactory()->create(Constant::BACKEND_REDIS, [
+            'dsn' => 'tls://waffle-redis:6380?ssl[cafile]=/etc/ssl/ca.pem&ssl[verify_peer]=1',
+        ]);
+        static::assertInstanceOf(RedisCache::class, $cache);
+        $store = new ReflectionProperty(RedisCache::class, 'store')->getValue($cache);
+        static::assertInstanceOf(RedisEntryStore::class, $store);
+        $client = new ReflectionProperty(RedisEntryStore::class, 'client')->getValue($store);
+        static::assertInstanceOf(PredisClient::class, $client);
+        $connection = $client->getConnection();
+        static::assertInstanceOf(NodeConnectionInterface::class, $connection);
+
+        $all = $connection->getParameters()->toArray();
+        static::assertIsArray($all);
+        static::assertSame(['cafile' => '/etc/ssl/ca.pem', 'verify_peer' => '1'], $all['ssl'] ?? null);
+    }
+
     public function testWithoutADsnTheTimeoutsStillApply(): void
     {
         $parameters = self::redisParameters(new CacheFactory()->create(Constant::BACKEND_REDIS, []));

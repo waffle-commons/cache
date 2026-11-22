@@ -114,7 +114,8 @@ final class CacheFactory
      * the message names no part of the DSN and the trace starts here, where the DSN is a
      * sensitive argument.
      *
-     * @return array<string, scalar|null> the connection parameters (a list-valued query parameter is dropped).
+     * @return array<string, scalar|null|array<array-key, scalar|null>> the connection parameters, with their nested
+     *         options (TLS: `ssl[cafile]`) one level deep, as Predis parsed them.
      * @throws InvalidArgumentException When Predis cannot parse the DSN.
      */
     private static function parseDsn(#[\SensitiveParameter] string $dsn): array
@@ -128,8 +129,19 @@ final class CacheFactory
         }
         $parameters = [];
         foreach (is_array($parsed) ? $parsed : [] as $name => $value) {
-            if (is_string($name) && (is_scalar($value) || $value === null)) {
+            if (!is_string($name)) {
+                continue;
+            }
+            if (is_scalar($value) || $value === null) {
                 $parameters[$name] = $value;
+            } elseif (is_array($value)) {
+                $options = [];
+                foreach ($value as $key => $option) {
+                    if (is_scalar($option) || $option === null) {
+                        $options[$key] = $option;
+                    }
+                }
+                $parameters[$name] = $options;
             }
         }
 
