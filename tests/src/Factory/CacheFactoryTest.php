@@ -240,4 +240,12 @@ final class CacheFactoryTest extends AbstractTestCase
             ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
         }
     }
+
+    public function testFactoryIsAFinalReadonlyClass(): void
+    {
+        $reflection = new \ReflectionClass(CacheFactory::class);
+
+        static::assertTrue($reflection->isFinal());
+        static::assertTrue($reflection->isReadOnly());
+    }
 }

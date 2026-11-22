@@ -30,6 +30,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13 and igor-php `^0.11.0`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
+- `CacheFactory` is a `final readonly` class; its constructor and `create()` are unchanged (M-kernel-06).
 
 ## [0.1.0-beta7] — 2026-11
 

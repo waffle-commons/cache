@@ -26,7 +26,7 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  * and {@see Constant::BACKEND_REDIS}. Any other identifier yields an
  * `InvalidArgumentException` listing the supported names.
  */
-final class CacheFactory
+final readonly class CacheFactory
 {
     /**
      * RFC-023 §3.2: on its own, Predis waits 5 s to connect and PHP's
@@ -41,7 +41,7 @@ final class CacheFactory
      *        adapter so its worker-resident connection is surfaced (dev only; null = off).
      */
     public function __construct(
-        private readonly ?ConnectionTrackerInterface $tracker = null,
+        private ?ConnectionTrackerInterface $tracker = null,
     ) {}
 
     /**
