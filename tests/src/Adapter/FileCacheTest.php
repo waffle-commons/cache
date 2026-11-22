@@ -7,9 +7,17 @@ namespace WaffleTests\Commons\Cache\Adapter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\FileEntryStore;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(FileCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
+#[CoversClass(FileEntryStore::class)]
 final class FileCacheTest extends AbstractTestCase
 {
     private string $dir = '';

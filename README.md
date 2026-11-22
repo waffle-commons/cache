@@ -39,7 +39,7 @@ All adapters implement both `Psr\SimpleCache\CacheInterface` (PSR-16) and route 
 
 ## 🛡️ Hardening features
 
-- **JSON-only payloads (Beta 1):** `FileCache` and `RedisCache` serialize entries with `json_encode` / `json_decode` — **never** PHP `unserialize`. This eliminates the PHP Object Injection → RCE vector (OWASP A08) that native deserialization exposes in a long-lived worker process. JSON parse failures fail-secure (treated as a cache miss). Trade-off: only JSON-encodable values round-trip — objects come back as `stdClass`/arrays.
+- **JSON-only payloads (Beta 1):** `FileCache` and `RedisCache` serialize entries with `json_encode` / `json_decode` — **never** PHP `unserialize`. This eliminates the PHP Object Injection → RCE vector (OWASP A08) that native deserialization exposes in a long-lived worker process. JSON parse failures fail-secure (treated as a cache miss). Trade-off: only JSON-encodable values round-trip — an object comes back as an associative array and a value JSON cannot encode is refused (`set()` returns false), from all three adapters alike (`ArrayCache` uses the same codec).
 - **Stampede protection (`StampedeAwareTrait`):** probabilistic early expiration to prevent thundering-herd misses under high load.
 - **Strict key validation (`KeyValidator`):** enforces the PSR-16 key character set; rejects invalid keys with `InvalidCacheKeyException`.
 - **Stateless adapters:** no per-process mutable state — safe for FrankenPHP worker reuse.

@@ -14,6 +14,7 @@ use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
 use Waffle\Commons\Cache\Factory\CacheFactory;
+use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use WaffleTests\Commons\Cache\AbstractTestCase;
@@ -137,7 +138,9 @@ final class CacheFactoryTest extends AbstractTestCase
     private static function redisParameters(CacheInterface $cache): array
     {
         static::assertInstanceOf(RedisCache::class, $cache);
-        $client = new ReflectionProperty(RedisCache::class, 'client')->getValue($cache);
+        $store = new ReflectionProperty(RedisCache::class, 'store')->getValue($cache);
+        static::assertInstanceOf(RedisEntryStore::class, $store);
+        $client = new ReflectionProperty(RedisEntryStore::class, 'client')->getValue($store);
         static::assertInstanceOf(PredisClient::class, $client);
         $connection = $client->getConnection();
         static::assertInstanceOf(NodeConnectionInterface::class, $connection);

@@ -6,6 +6,10 @@ namespace WaffleTests\Commons\Cache\Adapter;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Cache\Adapter\FileCache;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\FileEntryStore;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 /**
@@ -13,6 +17,10 @@ use WaffleTests\Commons\Cache\AbstractTestCase;
  * unserialization, and `has()` returning false on expired entries.
  */
 #[CoversClass(FileCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
+#[CoversClass(FileEntryStore::class)]
 final class FileCacheCoverageTest extends AbstractTestCase
 {
     private string $dir = '';
@@ -184,5 +192,75 @@ final class FileCacheCoverageTest extends AbstractTestCase
 
         // Cleanup — release the blocker so tearDown can rmdir the parent.
         @unlink($blocker);
+    }
+
+    public function testClearReportsAFileItCouldNotRemove(): void
+    {
+        $cache = new FileCache($this->dir);
+        $cache->set('k', 'v');
+        $shard = $this->dir . DIRECTORY_SEPARATOR . substr(hash('sha256', 'k'), 0, 2);
+        chmod($shard, 0o500);
+
+        try {
+            static::assertFalse($cache->clear());
+            static::assertTrue($cache->has('k'));
+        } finally {
+            chmod($shard, 0o700);
+        }
+
+        static::assertTrue($cache->clear());
+        static::assertFalse($cache->has('k'));
+    }
+
+    public function testAnEntryFoundExpiredOnReadIsRemoved(): void
+    {
+        $cache = new FileCache($this->dir);
+        $cache->set('k', 'v');
+        $path = $this->pathOf('k');
+        file_put_contents($path, json_encode(['value' => 'v', 'expires' => time() - 1, 'delta' => 0.0]));
+
+        static::assertSame('fb', $cache->get('k', 'fb'));
+        static::assertFileDoesNotExist($path);
+    }
+
+    public function testAPayloadWithoutAValueReadsAsAMiss(): void
+    {
+        $cache = new FileCache($this->dir);
+        $cache->set('k', 'v');
+        file_put_contents($this->pathOf('k'), '{"other":1}');
+
+        static::assertFalse($cache->has('k'));
+    }
+
+    public function testDeleteMultipleRemovesEveryKey(): void
+    {
+        $cache = new FileCache($this->dir);
+        $cache->setMultiple(['a' => 1, 'b' => 2]);
+
+        static::assertTrue($cache->deleteMultiple(['a', 'b']));
+        static::assertFalse($cache->has('a'));
+        static::assertFalse($cache->has('b'));
+    }
+
+    public function testRejectsADirectoryItCannotWrite(): void
+    {
+        mkdir($this->dir, 0o500);
+
+        try {
+            $this->expectException(\Waffle\Commons\Cache\Exception\CacheBackendUnavailableException::class);
+            $this->expectExceptionMessage('is not writable');
+            new FileCache($this->dir);
+        } finally {
+            chmod($this->dir, 0o700);
+        }
+    }
+
+    private function pathOf(string $key): string
+    {
+        $hash = hash('sha256', $key);
+
+        return (
+            $this->dir . DIRECTORY_SEPARATOR . substr($hash, 0, 2) . DIRECTORY_SEPARATOR . substr($hash, 2) . '.cache'
+        );
     }
 }

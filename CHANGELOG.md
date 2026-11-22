@@ -12,7 +12,16 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
 
+### Fixed
+- M-kernel-13: `RedisCache` deletes the key on a TTL of zero or less, as PSR-16 requires and the other adapters already did (a negative int, a past `DateInterval`, an expired PSR-6 item, `compute(..., ttl: 0)`); it stored the entry with no expiry.
+- M-kernel-15: `RedisCache::setMultiple()` validates each key as the other adapters do, and all three adapters check every key before they write any value.
+- M-kernel-16: `ArrayCache::has()` no longer reads a stored `'__waffle_cache_miss__'` string as a miss.
+- M-kernel-14: `FileCache::clear()` returns false when a file or directory could not be removed.
+- M-kernel-17: with a DIAG-03 tracker wired, `RedisCache` closes the connection it marks open when each command returns, so the orphaned-connection listener no longer reports it at the end of every request.
+
 ### Changed
+- M-kernel-27: the three adapters store values through one JSON codec. `ArrayCache` now returns an object as an associative array and refuses a value JSON cannot encode (`set()` returns false), as File and Redis did; a float keeps its type (`1.0` came back as `1` from File and Redis).
+- M-kernel-10: storage, codec, TTL and key-guard logic move into internal collaborators (`Waffle\Commons\Cache\Internal\*`, not public API); the adapters' public surface is unchanged. `RedisCache::compute()` reads the expiry from the entry, so it reuses an entry stored without one, as `FileCache` does.
 - Depends on `waffle-commons/utils` (allowed by the perimeter): `FileCache` writes each entry through its `AtomicFile` (owner-only, locked, the mode set before the file appears).
 - **Breaking:** requires `predis/predis` `^3.7.1` (was `^2.4`). An application that pins `predis/predis` `^2` must move to `^3.7.1`.
 - CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
