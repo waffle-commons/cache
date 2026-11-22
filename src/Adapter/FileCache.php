@@ -33,7 +33,7 @@ use Waffle\Commons\Contracts\Cache\StampedeProtectionInterface;
  *
  * Stampede protection: implemented via {@see StampedeAwareTrait} (XFetch).
  *
- * @implements StampedeProtectionInterface<mixed>
+ * @implements StampedeProtectionInterface<scalar|array|null>
  */
 final readonly class FileCache implements CacheInterface, StampedeProtectionInterface
 {

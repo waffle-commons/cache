@@ -45,7 +45,7 @@ use Waffle\Commons\Utils\Clock\SystemClock;
  * DIAG-03: when a connection tracker is wired (dev only), each command marks the
  * shared connection open and closes it when the command returns.
  *
- * @implements StampedeProtectionInterface<mixed>
+ * @implements StampedeProtectionInterface<scalar|array|null>
  */
 final readonly class RedisCache implements CacheInterface, StampedeProtectionInterface
 {

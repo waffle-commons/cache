@@ -20,7 +20,7 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  *
  * Kept parameter-driven (no `ConfigInterface` dependency) so the `cache` component remains
  * agnostic to how the host application stores configuration. The framework's
- * AppKernelFactory reads the YAML config and forwards an `array<string, mixed>`.
+ * AppKernelFactory reads the YAML config and forwards an `array<string, scalar|array|null>`.
  *
  * Adapter selection follows {@see Constant::BACKEND_ARRAY}, {@see Constant::BACKEND_FILE},
  * and {@see Constant::BACKEND_REDIS}. Any other identifier yields an
@@ -48,7 +48,7 @@ final class CacheFactory
      * `$options` is a `#[\SensitiveParameter]`: the Redis DSN routinely carries a password, so no
      * stack trace shows the argument.
      *
-     * @param array<string, mixed> $options Adapter-specific configuration.
+     * @param array<string, scalar|array|null> $options Adapter-specific configuration.
      *   - array  : `default_ttl?: int`
      *   - file   : `directory: string` (required), `default_ttl?: int`
      *   - redis  : `dsn?: string` (defaults to redis://localhost:6379; connect and
@@ -75,7 +75,7 @@ final class CacheFactory
         };
     }
 
-    /** @param array<string, mixed> $options */
+    /** @param array<string, scalar|array|null> $options */
     private function createFile(array $options): FileCache
     {
         $directory = $options['directory'] ?? null;
@@ -89,7 +89,7 @@ final class CacheFactory
         return new FileCache(baseDir: $directory, defaultTtl: $this->intOrNull($options, 'default_ttl'));
     }
 
-    /** @param array<string, mixed> $options */
+    /** @param array<string, scalar|array|null> $options */
     private function createRedis(#[\SensitiveParameter] array $options): RedisCache
     {
         $dsn = $options['dsn'] ?? null;
@@ -148,7 +148,7 @@ final class CacheFactory
         return $parameters;
     }
 
-    /** @param array<string, mixed> $options */
+    /** @param array<string, scalar|array|null> $options */
     private function intOrNull(array $options, string $key): ?int
     {
         $value = $options[$key] ?? null;
