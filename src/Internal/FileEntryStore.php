@@ -81,29 +81,39 @@ final readonly class FileEntryStore
         return !is_file($path) || self::attempt(static fn(): bool => unlink($path));
     }
 
-    /** False when any file or directory under the base directory could not be removed. */
+    /**
+     * False when any file or directory under the base directory could not be removed, an
+     * unreadable one included: the walk skips a directory it cannot open and clears everything
+     * else, then reports false while anything is left under the base directory. It never throws.
+     */
     public function clear(): bool
     {
         if (!is_dir($this->baseDir)) {
             return true;
         }
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($this->baseDir, \RecursiveDirectoryIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST,
-        );
-        $ok = true;
-        foreach ($iterator as $entry) {
-            if (!$entry instanceof \SplFileInfo) {
-                continue;
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($this->baseDir, \RecursiveDirectoryIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::CHILD_FIRST,
+                \RecursiveIteratorIterator::CATCH_GET_CHILD,
+            );
+            $ok = true;
+            foreach ($iterator as $entry) {
+                if (!$entry instanceof \SplFileInfo) {
+                    continue;
+                }
+                $path = $entry->getPathname();
+                $removed = $entry->isDir()
+                    ? self::attempt(static fn(): bool => rmdir($path))
+                    : self::attempt(static fn(): bool => unlink($path));
+                $ok = $removed && $ok;
             }
-            $path = $entry->getPathname();
-            $removed = $entry->isDir()
-                ? self::attempt(static fn(): bool => rmdir($path))
-                : self::attempt(static fn(): bool => unlink($path));
-            $ok = $removed && $ok;
-        }
 
-        return $ok;
+            // A directory the walk could not open was skipped, not removed: it is still here.
+            return $ok && !new \FilesystemIterator($this->baseDir)->valid();
+        } catch (\UnexpectedValueException) {
+            return false;
+        }
     }
 
     private function pathFor(string $key): string

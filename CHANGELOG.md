@@ -16,7 +16,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-kernel-13: `RedisCache` deletes the key on a TTL of zero or less, as PSR-16 requires and the other adapters already did (a negative int, a past `DateInterval`, an expired PSR-6 item, `compute(..., ttl: 0)`); it stored the entry with no expiry.
 - M-kernel-15: `RedisCache::setMultiple()` validates each key as the other adapters do, and all three adapters check every key before they write any value.
 - M-kernel-16: `ArrayCache::has()` no longer reads a stored `'__waffle_cache_miss__'` string as a miss.
-- M-kernel-14: `FileCache::clear()` returns false when a file or directory could not be removed.
+- M-kernel-14: `FileCache::clear()` returns false when a file or directory could not be removed, an unreadable directory included (it threw `UnexpectedValueException`).
 - M-kernel-13 follow-up: `RedisCache` follows Redis's own TTL only: `get()`, `getMultiple()` and `compute()` no longer compare the whole-second expiry stored in the entry with the host clock, so an `EXPIRE` from another writer is honoured and a reader whose clock runs ahead no longer misses an entry that `has()` finds. `compute()` reads the entry and its remaining TTL (`PTTL`) in one atomic script. A new optional `clock` constructor argument (PSR-20) turns a `DateInterval` TTL into seconds.
 - M-kernel-17: with a DIAG-03 tracker wired, `RedisCache` closes the tracker's entry for the connection when each command returns (the socket itself stays open, shared), so the orphaned-connection listener no longer reports it at the end of every request.
 - M-kernel-05: `CacheFactory::create()` marks its `$options` `#[\SensitiveParameter]`, so a stack trace's arguments never carry the Redis DSN and its password.

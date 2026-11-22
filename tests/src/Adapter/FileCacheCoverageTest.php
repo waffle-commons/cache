@@ -212,6 +212,47 @@ final class FileCacheCoverageTest extends AbstractTestCase
         static::assertFalse($cache->has('k'));
     }
 
+    public function testClearReportsADirectoryItCannotRead(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            static::markTestSkipped('root reads a directory whatever its mode.');
+        }
+        $cache = new FileCache($this->dir);
+        $cache->set('k', 'v');
+        $cache->set('other', 'w');
+        $shard = $this->dir . DIRECTORY_SEPARATOR . substr(hash('sha256', 'k'), 0, 2);
+        chmod($shard, 0o000);
+
+        try {
+            static::assertFalse($cache->clear());
+        } finally {
+            chmod($shard, 0o700);
+        }
+
+        // The unreadable directory kept its entry; clear() said so, and the rest was cleared.
+        static::assertTrue($cache->has('k'));
+        static::assertFalse($cache->has('other'));
+        static::assertTrue($cache->clear());
+        static::assertFalse($cache->has('k'));
+    }
+
+    public function testClearReportsABaseDirectoryItCannotRead(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            static::markTestSkipped('root reads a directory whatever its mode.');
+        }
+        $cache = new FileCache($this->dir);
+        $cache->set('k', 'v');
+        chmod($this->dir, 0o000);
+
+        try {
+            static::assertFalse($cache->clear());
+        } finally {
+            chmod($this->dir, 0o700);
+        }
+        static::assertTrue($cache->has('k'));
+    }
+
     public function testAnEntryFoundExpiredOnReadIsRemoved(): void
     {
         $cache = new FileCache($this->dir);
