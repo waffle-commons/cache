@@ -25,6 +25,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 
 ### Changed
 - M-kernel-27: the three adapters store values through one JSON codec. `ArrayCache` now returns an object as an associative array and refuses a value JSON cannot encode (`set()` returns false), as File and Redis did; a float keeps its type (`1.0` came back as `1` from File and Redis).
+- M-http-17: `FileCache` keeps its filesystem warnings quiet through utils' `ErrorCapture` instead of its own scoped error handler, and a cache directory that cannot be created says why (`mkdir()`'s reason) in its `CacheBackendUnavailableException`.
 - M-kernel-10: storage, codec, TTL and key-guard logic move into internal collaborators (`Waffle\Commons\Cache\Internal\*`, not public API); the adapters' public surface is unchanged. `RedisCache::compute()` reuses an entry stored without an expiry, as `FileCache` does.
 - Depends on `waffle-commons/utils` (allowed by the perimeter): `FileCache` writes each entry through its `AtomicFile` (owner-only, locked, the mode set before the file appears).
 - **Breaking:** requires `predis/predis` `^3.7.1` (was `^2.4`). An application that pins `predis/predis` `^2` must move to `^3.7.1`.

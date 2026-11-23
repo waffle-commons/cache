@@ -6,14 +6,16 @@ namespace Waffle\Commons\Cache\Internal;
 
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
 use Waffle\Commons\Contracts\Cache\Constant;
+use Waffle\Commons\Utils\Error\ErrorCapture;
 use Waffle\Commons\Utils\File\AtomicFile;
 
 /**
  * FileCache's storage: one file per key under `$baseDir/{sha256[0..2]}/{sha256[2..]}.cache`.
  *
  * Directories are created `0700` and files written `0600` through utils' {@see AtomicFile}
- * (whole or not at all, under an exclusive lock). Filesystem warnings are scoped away WITHOUT
- * the `@` operator (POLICY-05): a failure still reaches the caller through the returned bool.
+ * (whole or not at all, under an exclusive lock). Filesystem warnings are kept quiet through utils'
+ * {@see ErrorCapture}, WITHOUT the `@` operator (POLICY-05): a failure still reaches the caller
+ * through the returned bool, and a directory that cannot be created says why in its exception.
  *
  * @internal Not part of the public API; it may change without notice.
  */
@@ -23,15 +25,16 @@ final readonly class FileEntryStore
     public function __construct(
         private string $baseDir,
     ) {
-        if (
-            !is_dir($baseDir)
-            && !self::attempt(static fn(): bool => mkdir($baseDir, 0o700, true))
-            && !is_dir($baseDir)
-        ) {
-            throw new CacheBackendUnavailableException(backend: Constant::BACKEND_FILE, message: sprintf(
-                'Cache directory "%s" cannot be created.',
-                $baseDir,
-            ));
+        if (!is_dir($baseDir)) {
+            [$created, $error] = ErrorCapture::run(static fn(): bool => mkdir($baseDir, 0o700, true));
+            if (!$created && !is_dir($baseDir)) {
+                // mkdir()'s own warning ("mkdir(): Permission denied") names the cause, never the path.
+                throw new CacheBackendUnavailableException(backend: Constant::BACKEND_FILE, message: sprintf(
+                    'Cache directory "%s" cannot be created%s.',
+                    $baseDir,
+                    $error === null ? '' : ': ' . $error->message,
+                ));
+            }
         }
         if (!is_writable($baseDir)) {
             throw new CacheBackendUnavailableException(backend: Constant::BACKEND_FILE, message: sprintf(
@@ -49,12 +52,7 @@ final readonly class FileEntryStore
             return null;
         }
 
-        set_error_handler(static fn(): bool => true);
-        try {
-            $contents = file_get_contents($path);
-        } finally {
-            restore_error_handler();
-        }
+        [$contents] = ErrorCapture::run(static fn(): string|false => file_get_contents($path));
 
         return $contents === false ? null : EntryCodec::decode($contents);
     }
@@ -131,19 +129,13 @@ final readonly class FileEntryStore
     }
 
     /**
-     * Run a filesystem primitive with its PHP warning scoped away (POLICY-05, no `@`); the
-     * returned bool still carries the failure.
+     * Run a filesystem primitive with its PHP warning kept quiet (utils' {@see ErrorCapture},
+     * POLICY-05, no `@`); the returned bool still carries the failure.
      *
-     * @param callable(): bool $op
+     * @param \Closure(): bool $op
      */
-    private static function attempt(callable $op): bool
+    private static function attempt(\Closure $op): bool
     {
-        set_error_handler(static fn(): bool => true);
-
-        try {
-            return $op();
-        } finally {
-            restore_error_handler();
-        }
+        return ErrorCapture::run($op)[0];
     }
 }

@@ -296,6 +296,20 @@ final class FileCacheCoverageTest extends AbstractTestCase
         }
     }
 
+    public function testADirectoryItCannotCreateSaysWhy(): void
+    {
+        // A regular file where the base directory's parent should be: mkdir() fails with "Not a directory".
+        file_put_contents($this->dir, 'not-a-directory');
+
+        try {
+            $this->expectException(\Waffle\Commons\Cache\Exception\CacheBackendUnavailableException::class);
+            $this->expectExceptionMessageMatches('/" cannot be created: mkdir\(\): [^"\/]+\.$/');
+            new FileCache($this->dir . DIRECTORY_SEPARATOR . 'cache');
+        } finally {
+            unlink($this->dir);
+        }
+    }
+
     private function pathOf(string $key): string
     {
         $hash = hash('sha256', $key);
