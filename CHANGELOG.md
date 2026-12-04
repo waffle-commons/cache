@@ -29,7 +29,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-kernel-10: storage, codec, TTL and key-guard logic move into internal collaborators (`Waffle\Commons\Cache\Internal\*`, not public API); the adapters' public surface is unchanged. `RedisCache::compute()` reuses an entry stored without an expiry, as `FileCache` does.
 - Depends on `waffle-commons/utils` (allowed by the perimeter): `FileCache` writes each entry through its `AtomicFile` (owner-only, locked, the mode set before the file appears).
 - **Breaking:** requires `predis/predis` `^3.7.1` (was `^2.4`). An application that pins `predis/predis` `^2` must move to `^3.7.1`.
-- CI: TruffleHog v3.100.0 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
+- CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.20.13, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
