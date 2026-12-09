@@ -49,4 +49,30 @@ trait StampedeAwareTrait
         $jitter = $delta * $beta * -log($r);
         return (microtime(true) + $jitter) >= $expiresAt;
     }
+
+    /**
+     * Runs the compute callback and times it. A callback returns a cache value, a scalar, an array or null
+     * (StampedeProtectionInterface's T): anything else is refused here, before the entry is touched, so it
+     * never comes back later as the array JSON would turn it into.
+     *
+     * @return array{value: string|int|float|bool|array|null, delta: float}
+     *
+     * @throws \TypeError When the callback returns anything else, such as an object.
+     */
+    private function runComputeCallback(string $key, callable $callback): array
+    {
+        $start = microtime(true);
+        $value = $callback();
+        $delta = microtime(true) - $start;
+
+        if ($value !== null && !is_scalar($value) && !is_array($value)) {
+            throw new \TypeError(sprintf(
+                'The compute() callback for "%s" returned %s; a cache value is a scalar, an array or null.',
+                $key,
+                get_debug_type($value),
+            ));
+        }
+
+        return ['value' => $value, 'delta' => $delta];
+    }
 }

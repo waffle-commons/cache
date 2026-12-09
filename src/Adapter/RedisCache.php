@@ -44,8 +44,6 @@ use Waffle\Commons\Utils\Clock\SystemClock;
  *
  * DIAG-03: when a connection tracker is wired (dev only), each command marks the
  * shared connection open and closes it when the command returns.
- *
- * @implements StampedeProtectionInterface<scalar|array|null>
  */
 final readonly class RedisCache implements CacheInterface, StampedeProtectionInterface
 {
@@ -162,8 +160,12 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
 
     /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
-    public function compute(string $key, callable $callback, int $ttl, float $beta = Constant::DEFAULT_BETA): mixed
-    {
+    public function compute(
+        string $key,
+        callable $callback,
+        int $ttl,
+        float $beta = Constant::DEFAULT_BETA,
+    ): string|int|float|bool|array|null {
         KeyValidator::assertValid($key);
 
         $read = $this->store->readWithTtl($key);
@@ -176,9 +178,7 @@ final readonly class RedisCache implements CacheInterface, StampedeProtectionInt
             }
         }
 
-        $start = microtime(true);
-        $value = $callback();
-        $duration = microtime(true) - $start;
+        ['value' => $value, 'delta' => $duration] = $this->runComputeCallback($key, $callback);
 
         $payload = EntryCodec::encode(['value' => $value, 'expires' => null, 'delta' => $duration]);
         if ($payload === null) {

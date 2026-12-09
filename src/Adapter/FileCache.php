@@ -32,8 +32,6 @@ use Waffle\Commons\Contracts\Cache\StampedeProtectionInterface;
  * false), the same as from ArrayCache and RedisCache.
  *
  * Stampede protection: implemented via {@see StampedeAwareTrait} (XFetch).
- *
- * @implements StampedeProtectionInterface<scalar|array|null>
  */
 final readonly class FileCache implements CacheInterface, StampedeProtectionInterface
 {
@@ -152,8 +150,12 @@ final readonly class FileCache implements CacheInterface, StampedeProtectionInte
         reason: 'the store removes files on disk; it holds only the readonly base directory, so no worker memory changes',
     )]
     #[\Override]
-    public function compute(string $key, callable $callback, int $ttl, float $beta = Constant::DEFAULT_BETA): mixed
-    {
+    public function compute(
+        string $key,
+        callable $callback,
+        int $ttl,
+        float $beta = Constant::DEFAULT_BETA,
+    ): string|int|float|bool|array|null {
         KeyValidator::assertValid($key);
 
         $entry = $this->store->read($key);
@@ -166,9 +168,7 @@ final readonly class FileCache implements CacheInterface, StampedeProtectionInte
             return $entry['value'];
         }
 
-        $start = microtime(true);
-        $value = $callback();
-        $duration = microtime(true) - $start;
+        ['value' => $value, 'delta' => $duration] = $this->runComputeCallback($key, $callback);
 
         $expires = $now + $ttl;
         $payload = EntryCodec::encode(['value' => $value, 'expires' => $expires, 'delta' => $duration]);
