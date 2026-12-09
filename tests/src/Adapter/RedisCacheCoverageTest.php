@@ -11,6 +11,10 @@ use Predis\PredisException;
 use Throwable;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
+use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 /**
@@ -18,6 +22,10 @@ use WaffleTests\Commons\Cache\AbstractTestCase;
  * `RedisCache`, bringing the adapter to >=95% line coverage per Alpha 6 DoD.
  */
 #[CoversClass(RedisCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
+#[CoversClass(RedisEntryStore::class)]
 final class RedisCacheCoverageTest extends AbstractTestCase
 {
     public function testSetWrapsPredisExceptionAsBackendUnavailable(): void
@@ -140,7 +148,7 @@ final class RedisCacheCoverageTest extends AbstractTestCase
 
     public function testComputeWrapsPredisException(): void
     {
-        $client = $this->failingClient('get');
+        $client = $this->failingClient('eval');
         $this->expectException(CacheBackendUnavailableException::class);
         new RedisCache($client)->compute('k', static fn(): string => 'x', ttl: 60);
     }

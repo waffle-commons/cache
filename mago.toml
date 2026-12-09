@@ -34,6 +34,7 @@ namespace = "Waffle\\Commons\\Cache"
 permit = [
     "Waffle\\Commons\\Cache\\**",
     "Waffle\\Commons\\Contracts\\**",
+    "Waffle\\Commons\\Utils\\**",
     # Worker-safety audit tooling (igor-php 0.7+): dev-only #[WorkerSafe] metadata, inert at runtime.
     "IgorPhp\\IgorBundle\\Attribute\\**",
     "@layer:core",

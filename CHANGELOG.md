@@ -5,6 +5,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Released in lockstep with the Waffle Commons umbrella tag.
 
+## [Unreleased]
+
+### Security
+- S-W1-02 (MEDIUM, cache).
+- S-B1-02 (MEDIUM, queue).
+- S-B1-07 (LOW, queue).
+- S-B1-08 (LOW, queue).
+- S-A03-04 (LOW, cache).
+
+### Fixed
+- M-kernel-13: `RedisCache` deletes the key on a TTL of zero or less, as PSR-16 requires and the other adapters already did (a negative int, a past `DateInterval`, an expired PSR-6 item, `compute(..., ttl: 0)`); it stored the entry with no expiry.
+- M-kernel-15: `RedisCache::setMultiple()` validates each key as the other adapters do, and all three adapters check every key before they write any value.
+- M-kernel-16: `ArrayCache::has()` no longer reads a stored `'__waffle_cache_miss__'` string as a miss.
+- M-kernel-14: `FileCache::clear()` returns false when a file or directory could not be removed, an unreadable directory included (it threw `UnexpectedValueException`).
+- M-kernel-13 follow-up: `RedisCache` follows Redis's own TTL only: `get()`, `getMultiple()` and `compute()` no longer compare the whole-second expiry stored in the entry with the host clock, so an `EXPIRE` from another writer is honoured and a reader whose clock runs ahead no longer misses an entry that `has()` finds. `compute()` reads the entry and its remaining TTL (`PTTL`) in one atomic script. A new optional `clock` constructor argument (PSR-20) turns a `DateInterval` TTL into seconds.
+- M-kernel-17: with a DIAG-03 tracker wired, `RedisCache` closes the tracker's entry for the connection when each command returns (the socket itself stays open, shared), so the orphaned-connection listener no longer reports it at the end of every request.
+- M-kernel-05: `CacheFactory::create()` marks its `$options` `#[\SensitiveParameter]`, so a stack trace's arguments never carry the Redis DSN and its password; a DSN Predis refuses raises an `InvalidArgumentException` whose message names no part of it (Predis's own, which quoted the URI and its password, is not chained). The DSN's nested options (TLS: `ssl[cafile]`, `ssl[verify_peer]`) still reach the client.
+
+### Changed
+- **The 0.1.0-beta8 cache contract (FRZ-01).** `RedisCache::compute()` and `FileCache::compute()` return `string|int|float|bool|array|null`, as `StampedeProtectionInterface::compute()` now declares (D-043), and the class-level `@implements StampedeProtectionInterface<...>` is gone: the interface carries its template on `compute()`. A callback that returns anything else, such as an object, throws `TypeError` before the entry is touched, instead of being stored and coming back later as an array (M-kernel-03, cache's part). Through the contracts' markers, every cache exception is also a PSR-6 `Psr\Cache\CacheException`, and an invalid key also a PSR-6 `InvalidArgumentException`.
+- M-kernel-27: the three adapters store values through one JSON codec. `ArrayCache` now returns an object as an associative array and refuses a value JSON cannot encode (`set()` returns false), as File and Redis did; a float keeps its type (`1.0` came back as `1` from File and Redis).
+- M-http-17: `FileCache` keeps its filesystem warnings quiet through utils' `ErrorCapture` instead of its own scoped error handler, and a cache directory that cannot be created says why (`mkdir()`'s reason) in its `CacheBackendUnavailableException`.
+- M-kernel-10: storage, codec, TTL and key-guard logic move into internal collaborators (`Waffle\Commons\Cache\Internal\*`, not public API); the adapters' public surface is unchanged. `RedisCache::compute()` reuses an entry stored without an expiry, as `FileCache` does.
+- Depends on `waffle-commons/utils` (allowed by the perimeter): `FileCache` writes each entry through its `AtomicFile` (owner-only, locked, the mode set before the file appears).
+- **Breaking:** requires `predis/predis` `^3.7.1` (was `^2.4`). An application that pins `predis/predis` `^2` must move to `^3.7.1`.
+- CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
+- Development dependencies: PHPUnit 12.5.45, psalm 6.21.4, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
+- No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
+- `CacheFactory` is a `final readonly` class; its constructor and `create()` are unchanged (M-kernel-06).
+- `RedisCache::compute()` reads through a Lua script (EVAL), so the Redis ACL must allow scripting for the cache's user; an entry another writer made permanent (PERSIST) is reused until it is deleted.
+
 ## [0.1.0-beta7] — 2026-11
 
 **Theme: readiness probe (OPS-01).**

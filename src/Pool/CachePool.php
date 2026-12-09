@@ -135,13 +135,18 @@ final class CachePool implements CacheItemPoolInterface, ResettableInterface
     /**
      * Flushes pending deferred writes (mirrors __destruct), then drops the
      * request-scoped buffer so nothing bleeds into the next worker iteration.
+     * The buffer is dropped in a `finally`: a flush that throws still leaves the
+     * pool empty, and the failure surfaces to the caller.
      */
     #[\Override]
     public function reset(): void
     {
-        if ($this->deferred !== []) {
-            $this->commit();
+        try {
+            if ($this->deferred !== []) {
+                $this->commit();
+            }
+        } finally {
+            $this->deferred = [];
         }
-        $this->deferred = [];
     }
 }
