@@ -13,6 +13,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - S-B1-07 (LOW, queue).
 - S-B1-08 (LOW, queue).
 - S-A03-04 (LOW, cache).
+- Second audit, S-A03-01 (MEDIUM, skeleton).
 
 ### Fixed
 - M-kernel-13: `RedisCache` deletes the key on a TTL of zero or less, as PSR-16 requires and the other adapters already did (a negative int, a past `DateInterval`, an expired PSR-6 item, `compute(..., ttl: 0)`); it stored the entry with no expiry.
@@ -32,6 +33,7 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - **Breaking:** requires `predis/predis` `^3.8.2` (was `^2.4`), the first release without the published advisories (GHSA-wq5p-q267-q2qv, string client options called as PHP functions; GHSA-694h-p8j6-pw4j, TLS settings not applied to discovered cluster and replication nodes; GHSA-wv76-v8xg-gx83, quadratic RESP3 set parsing). An application that pins `predis/predis` `^2` must move to `^3.8.2`.
 - CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.21.4, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
+- `composer igor` runs `scripts/igor-pinned.sh`: igor-php 0.11.0, the release pinned there, kept in `vendor/` after its first download.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
 - `CacheFactory` is a `final readonly` class; its constructor and `create()` are unchanged (M-kernel-06).
