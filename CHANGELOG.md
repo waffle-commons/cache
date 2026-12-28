@@ -31,9 +31,11 @@ Released in lockstep with the Waffle Commons umbrella tag.
 - M-kernel-10: storage, codec, TTL and key-guard logic move into internal collaborators (`Waffle\Commons\Cache\Internal\*`, not public API); the adapters' public surface is unchanged. `RedisCache::compute()` reuses an entry stored without an expiry, as `FileCache` does.
 - Depends on `waffle-commons/utils` (allowed by the perimeter): `FileCache` writes each entry through its `AtomicFile` (owner-only, locked, the mode set before the file appears).
 - **Breaking:** requires `predis/predis` `^3.8.2` (was `^2.4`), the first release without the published advisories (GHSA-wq5p-q267-q2qv, string client options called as PHP functions; GHSA-694h-p8j6-pw4j, TLS settings not applied to discovered cluster and replication nodes; GHSA-wv76-v8xg-gx83, quadratic RESP3 set parsing). An application that pins `predis/predis` `^2` must move to `^3.8.2`.
+- **Breaking:** requires PHP `^8.5.14` (was `^8.5`), the security release of December 2026.
 - CI: TruffleHog v3.100.1 (pinned with its `version:` input), igor-php 0.11.0 (pinned for every step of the igor job), Composer 2.11.2 and the Codecov CLI v11.3.2, each a fixed release.
 - Development dependencies: PHPUnit 12.5.45, psalm 6.21.4, igor-php `^0.11.0` and mago `^1.61`. `phpunit.xml` drops `cacheResult`, the PHPUnit 12.5 default.
 - `composer igor` runs `scripts/igor-pinned.sh`: igor-php 0.11.0, the release pinned there, kept in `vendor/` after its first download.
+- `composer mago` runs `scripts/mago-pinned.sh`: Mago 1.61.0, the release pinned there, checked against its SHA-256 before it runs, kept in `vendor/` after its first download.
 - `igor.json`: `Psr\` is back among the safe namespaces, which igor's own defaults include.
 - No docblock spells `mixed` any more: the File and Redis adapters' `compute()` is typed for the values they store (`scalar|array|null`) and `CacheFactory::create()` documents its options as `array<string, scalar|array|null>`; the native `mixed` that PSR-6, PSR-16 and the stampede contract declare stays (M-kernel-03).
 - `CacheFactory` is a `final readonly` class; its constructor and `create()` are unchanged (M-kernel-06).
