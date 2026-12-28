@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace WaffleTests\Commons\Cache\Factory;
 
-use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Predis\Client as PredisClient;
 use Predis\Connection\NodeConnectionInterface;
@@ -13,13 +12,16 @@ use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Exception\InvalidCacheConfigurationException;
 use Waffle\Commons\Cache\Factory\CacheFactory;
 use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
+use Waffle\Commons\Contracts\Cache\Exception\CacheExceptionInterface;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(CacheFactory::class)]
+#[CoversClass(InvalidCacheConfigurationException::class)]
 final class CacheFactoryTest extends AbstractTestCase
 {
     private string $dir = '';
@@ -181,7 +183,7 @@ final class CacheFactoryTest extends AbstractTestCase
 
     public function testUnknownAdapterRejected(): void
     {
-        $this->expectException(InvalidArgumentException::class);
+        $this->expectException(InvalidCacheConfigurationException::class);
         $this->expectExceptionMessage('Unknown cache adapter "memcached"');
         new CacheFactory()->create('memcached');
     }
@@ -212,6 +214,8 @@ final class CacheFactoryTest extends AbstractTestCase
             }
             static::assertNull($e->getPrevious());
             static::assertStringContainsString('Redis', $e->getMessage());
+            static::assertInstanceOf(InvalidCacheConfigurationException::class, $e);
+            static::assertInstanceOf(CacheExceptionInterface::class, $e);
         } finally {
             ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
         }

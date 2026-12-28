@@ -11,6 +11,7 @@ use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Exception\InvalidCacheConfigurationException;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
@@ -24,7 +25,7 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  *
  * Adapter selection follows {@see Constant::BACKEND_ARRAY}, {@see Constant::BACKEND_FILE},
  * and {@see Constant::BACKEND_REDIS}. Any other identifier yields an
- * `InvalidArgumentException` listing the supported names.
+ * `InvalidCacheConfigurationException` listing the supported names.
  */
 final readonly class CacheFactory
 {
@@ -55,9 +56,10 @@ final readonly class CacheFactory
      *              read/write time out after 1 s unless the DSN sets them),
      *              `prefix?: string`, `default_ttl?: int`
      *
-     * @throws CacheBackendUnavailableException When a backend cannot be instantiated
-     *                                          (e.g. missing required option, unreachable storage).
-     * @throws InvalidArgumentException         When `$adapter` is not a supported identifier.
+     * @throws CacheBackendUnavailableException   When a backend cannot be instantiated
+     *                                            (e.g. missing required option, unreachable storage).
+     * @throws InvalidCacheConfigurationException When `$adapter` is not a supported identifier, or Predis cannot
+     *                                            parse the Redis DSN.
      */
     public function create(string $adapter, #[\SensitiveParameter] array $options = []): CacheInterface
     {
@@ -65,13 +67,7 @@ final readonly class CacheFactory
             Constant::BACKEND_ARRAY => new ArrayCache(defaultTtl: $this->intOrNull($options, 'default_ttl')),
             Constant::BACKEND_FILE => $this->createFile($options),
             Constant::BACKEND_REDIS => $this->createRedis($options),
-            default => throw new InvalidArgumentException(sprintf(
-                'Unknown cache adapter "%s". Supported: "%s", "%s", "%s".',
-                $adapter,
-                Constant::BACKEND_ARRAY,
-                Constant::BACKEND_FILE,
-                Constant::BACKEND_REDIS,
-            )),
+            default => throw InvalidCacheConfigurationException::unknownAdapter($adapter),
         };
     }
 
@@ -116,16 +112,14 @@ final readonly class CacheFactory
      *
      * @return array<string, scalar|null|array<array-key, scalar|null>> the connection parameters, with their nested
      *         options (TLS: `ssl[cafile]`) one level deep, as Predis parsed them.
-     * @throws InvalidArgumentException When Predis cannot parse the DSN.
+     * @throws InvalidCacheConfigurationException When Predis cannot parse the DSN.
      */
     private static function parseDsn(#[\SensitiveParameter] string $dsn): array
     {
         try {
             $parsed = Parameters::parse($dsn);
         } catch (InvalidArgumentException) {
-            throw new InvalidArgumentException(
-                'Invalid Redis DSN for the cache: Predis cannot parse it (the DSN is not shown, it may carry a password).',
-            );
+            throw InvalidCacheConfigurationException::unreadableDsn();
         }
         $parameters = [];
         foreach (is_array($parsed) ? $parsed : [] as $name => $value) {
