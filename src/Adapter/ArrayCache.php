@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Waffle\Commons\Cache\Adapter;
 
 use DateInterval;
-use DateTimeImmutable;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
 use Waffle\Commons\Cache\KeyValidator;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Service\ResettableInterface;
@@ -13,17 +15,21 @@ use Waffle\Commons\Contracts\Service\ResettableInterface;
 /**
  * In-memory, worker-scoped PSR-16 cache (RFC-013 §3.1).
  *
- * Lifecycle: lives for one FrankenPHP worker iteration. Extremely fast — direct
- * array lookups — but useless across requests/workers. Pair with a persistent
+ * Lifecycle: lives for one FrankenPHP worker iteration. Fast (an array lookup,
+ * then the JSON decode every adapter does) but useless across requests/workers. Pair with a persistent
  * adapter (File/Redis) via a layered cache strategy if cross-worker visibility
  * is required.
+ *
+ * Entries go through the same JSON codec as FileCache and RedisCache, so a value
+ * comes back from this adapter exactly as it would from the others: an object as
+ * an associative array, a value JSON cannot encode refused (`set()` returns false).
  *
  * Not stampede-protected: single-worker memory has no concurrent contention.
  */
 final class ArrayCache implements CacheInterface, ResettableInterface
 {
     /**
-     * @var array<string, array{value: mixed, expires: int|null}>
+     * @var array<string, array{payload: string, expires: int|null}>
      */
     private array $store = [];
 
@@ -38,19 +44,12 @@ final class ArrayCache implements CacheInterface, ResettableInterface
     #[\Override]
     public function get(string $key, mixed $default = null): mixed
     {
-        KeyValidator::assertValid($key);
-
-        if (!array_key_exists($key, $this->store)) {
+        if (!$this->has($key)) {
             return $default;
         }
+        $entry = EntryCodec::decode($this->store[$key]['payload']);
 
-        $entry = $this->store[$key];
-        if ($entry['expires'] !== null && $entry['expires'] <= time()) {
-            unset($this->store[$key]);
-            return $default;
-        }
-
-        return $entry['value'];
+        return $entry === null ? $default : $entry['value'];
     }
 
     #[\Override]
@@ -58,8 +57,17 @@ final class ArrayCache implements CacheInterface, ResettableInterface
     {
         KeyValidator::assertValid($key);
 
-        $expires = $this->resolveExpiry($ttl);
-        $this->store[$key] = ['value' => $value, 'expires' => $expires];
+        $now = time();
+        $expires = Expiry::at($ttl, $this->defaultTtl, $now);
+        if (Expiry::isPast($expires, $now)) {
+            unset($this->store[$key]);
+            return true;
+        }
+        $payload = EntryCodec::encode(['value' => $value, 'expires' => $expires, 'delta' => 0.0]);
+        if ($payload === null) {
+            return false;
+        }
+        $this->store[$key] = ['payload' => $payload, 'expires' => $expires];
 
         return true;
     }
@@ -93,9 +101,8 @@ final class ArrayCache implements CacheInterface, ResettableInterface
     #[\Override]
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
-        $validated = KeyValidator::assertValidAll($keys);
         $result = [];
-        foreach ($validated as $key) {
+        foreach (KeyValidator::assertValidAll($keys) as $key) {
             $result[$key] = $this->get($key, $default);
         }
         return $result;
@@ -104,16 +111,11 @@ final class ArrayCache implements CacheInterface, ResettableInterface
     #[\Override]
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool
     {
-        foreach ($values as $key => $value) {
-            if (!is_string($key)) {
-                throw new \Waffle\Commons\Cache\Exception\InvalidCacheKeyException(key: '', message: sprintf(
-                    'Cache key must be a string, got %s.',
-                    get_debug_type($key),
-                ));
-            }
-            $this->set($key, $value, $ttl);
+        $ok = true;
+        foreach (KeyValuePairs::validated($values) as [$key, $value]) {
+            $ok = $this->set($key, $value, $ttl) && $ok;
         }
-        return true;
+        return $ok;
     }
 
     #[\Override]
@@ -128,19 +130,15 @@ final class ArrayCache implements CacheInterface, ResettableInterface
     #[\Override]
     public function has(string $key): bool
     {
-        return $this->get($key, '__waffle_cache_miss__') !== '__waffle_cache_miss__';
-    }
+        KeyValidator::assertValid($key);
 
-    /** Converts a PSR-16 TTL spec to an absolute expiry timestamp (or null = never). */
-    private function resolveExpiry(int|DateInterval|null $ttl): ?int
-    {
-        if ($ttl === null) {
-            return $this->defaultTtl === null ? null : time() + $this->defaultTtl;
+        if (!array_key_exists($key, $this->store)) {
+            return false;
         }
-        if (is_int($ttl)) {
-            return time() + $ttl;
+        if (Expiry::isPast($this->store[$key]['expires'], time())) {
+            unset($this->store[$key]);
+            return false;
         }
-        // DateInterval: compute against now.
-        return new DateTimeImmutable()->add($ttl)->getTimestamp();
+        return true;
     }
 }

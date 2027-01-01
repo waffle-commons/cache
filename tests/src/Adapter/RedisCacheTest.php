@@ -10,6 +10,10 @@ use Predis\PredisException;
 use Throwable;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
+use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
 use WaffleTests\Commons\Cache\AbstractTestCase;
@@ -22,6 +26,10 @@ use WaffleTests\Commons\Cache\AbstractTestCase;
  * and returns scripted responses.
  */
 #[CoversClass(RedisCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
+#[CoversClass(RedisEntryStore::class)]
 final class RedisCacheTest extends AbstractTestCase
 {
     public function testGetReturnsDefaultOnMiss(): void
@@ -140,22 +148,34 @@ final class RedisCacheTest extends AbstractTestCase
         static::assertSame(['a' => 'A', 'b' => 'fb'], $result);
     }
 
-    public function testGetSurfacesTheRedisConnectionToTheTracker(): void
+    public function testEachCommandOpensAndClosesTheRedisConnection(): void
     {
-        $tracker = $this->recordingTracker();
-        new RedisCache($this->stubClient(getResponse: null), tracker: $tracker)->get('k', 'fb');
+        $tracker = new RecordingConnectionTracker();
+        $cache = new RedisCache($this->stubClient(getResponse: null), tracker: $tracker);
+        $cache->get('k', 'fb');
+        $cache->set('k', 'v', 60);
 
-        $open = $tracker->openConnections();
-        static::assertCount(1, $open);
-        static::assertSame(ConnectionKind::Redis, $open[0]['kind'] ?? null);
+        static::assertSame(['open', 'close', 'open', 'close'], array_column($tracker->events, 0));
+        static::assertSame(
+            [ConnectionKind::Redis],
+            array_values(array_unique(array_filter(array_column($tracker->events, 2)), SORT_REGULAR)),
+        );
+        // Nothing is left open at request end, so the orphan listener has nothing to report.
+        static::assertSame([], $tracker->openConnections());
     }
 
-    public function testSetSurfacesTheRedisConnectionToTheTracker(): void
+    public function testAFailedCommandStillClosesTheRedisConnection(): void
     {
-        $tracker = $this->recordingTracker();
-        new RedisCache($this->stubClient(), tracker: $tracker)->set('k', 'v', 60);
+        $tracker = new RecordingConnectionTracker();
+        $cache = new RedisCache($this->stubClient(throwOnGet: new class('boom') extends
+            PredisException {}), tracker: $tracker);
 
-        static::assertCount(1, $tracker->openConnections());
+        try {
+            $cache->get('k');
+            static::fail('A Predis failure must surface.');
+        } catch (CacheBackendUnavailableException) {
+            static::assertSame([], $tracker->openConnections());
+        }
     }
 
     public function testWithoutTrackerNothingIsRecorded(): void
@@ -164,43 +184,6 @@ final class RedisCacheTest extends AbstractTestCase
         $result = new RedisCache($this->stubClient(getResponse: null))->get('k', 'fb');
 
         static::assertSame('fb', $result);
-    }
-
-    private function recordingTracker(): ConnectionTrackerInterface
-    {
-        return new class implements ConnectionTrackerInterface {
-            /** @var array<string, ConnectionKind> */
-            private array $open = [];
-
-            #[\Override]
-            public function trackOpen(string $id, ConnectionKind $kind): void
-            {
-                $this->open[$id] = $kind;
-            }
-
-            #[\Override]
-            public function trackClose(string $id): void
-            {
-                unset($this->open[$id]);
-            }
-
-            #[\Override]
-            public function openConnections(): array
-            {
-                $connections = [];
-                foreach ($this->open as $id => $kind) {
-                    $connections[] = ['id' => $id, 'kind' => $kind];
-                }
-
-                return $connections;
-            }
-
-            #[\Override]
-            public function reset(): void
-            {
-                $this->open = [];
-            }
-        };
     }
 
     /**
@@ -255,5 +238,47 @@ final class RedisCacheTest extends AbstractTestCase
                 return $this->calls[$command] ?? [];
             }
         };
+    }
+}
+
+/** Records each open and close, in order, as the DIAG-03 tracer would see them. */
+final class RecordingConnectionTracker implements ConnectionTrackerInterface
+{
+    /** @var list<array{0: string, 1: string, 2: ConnectionKind|null}> */
+    public array $events = [];
+
+    /** @var array<string, ConnectionKind> */
+    private array $open = [];
+
+    #[\Override]
+    public function trackOpen(string $id, ConnectionKind $kind): void
+    {
+        $this->events[] = ['open', $id, $kind];
+        $this->open[$id] = $kind;
+    }
+
+    #[\Override]
+    public function trackClose(string $id): void
+    {
+        $this->events[] = ['close', $id, null];
+        unset($this->open[$id]);
+    }
+
+    #[\Override]
+    public function openConnections(): array
+    {
+        $connections = [];
+        foreach ($this->open as $id => $kind) {
+            $connections[] = ['id' => $id, 'kind' => $kind];
+        }
+
+        return $connections;
+    }
+
+    #[\Override]
+    public function reset(): void
+    {
+        $this->events = [];
+        $this->open = [];
     }
 }

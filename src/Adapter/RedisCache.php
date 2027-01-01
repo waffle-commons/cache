@@ -5,19 +5,20 @@ declare(strict_types=1);
 namespace Waffle\Commons\Cache\Adapter;
 
 use DateInterval;
-use DateTimeImmutable;
-use IgorPhp\IgorBundle\Attribute\WorkerSafe;
 use Predis\Client as PredisClient;
-use Predis\PredisException;
-use Throwable;
+use Psr\Clock\ClockInterface;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
+use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use Waffle\Commons\Cache\KeyValidator;
 use Waffle\Commons\Cache\Trait\StampedeAwareTrait;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use Waffle\Commons\Contracts\Cache\StampedeProtectionInterface;
-use Waffle\Commons\Contracts\Data\Connection\ConnectionKind;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
+use Waffle\Commons\Utils\Clock\SystemClock;
 
 /**
  * Redis-backed PSR-16 cache (RFC-013 §3.1).
@@ -25,269 +26,168 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  * Production-grade adapter for distributed deployments (Sentinel target). Uses
  * Predis (pure-PHP, no ext-redis dependency). Payloads are JSON-encoded — no
  * PHP object deserialization, eliminating the Beta-0 audit's RCE vector
- * (OWASP A08). Trade-off: only JSON-encodable values (scalars, arrays,
- * stdClass) round-trip.
+ * (OWASP A08). Trade-off: a value comes back as `json_decode(..., associative: true)`
+ * gives it (an object as an associative array), and a value JSON cannot encode is
+ * refused (`set()` returns false), the same as from ArrayCache and FileCache.
+ *
+ * A TTL of zero or less deletes the key (PSR-16), as the other adapters do; a
+ * positive one becomes the key's Redis expiry (SETEX). Redis's TTL is the only
+ * expiry an entry has: `get()`, `getMultiple()`, `has()` and `compute()` all
+ * follow it, so an EXPIRE from another writer is honoured and no host clock (the
+ * writer's or the reader's) decides when an entry ends. The injected clock only
+ * turns a `DateInterval` TTL into seconds.
  *
  * Key prefix lets multiple Waffle apps share the same Redis instance without
  * collisions: e.g. `app:cache:user:42`.
  *
- * Stampede protection: implemented via {@see StampedeAwareTrait} (XFetch),
- * leveraging Redis-side TTL for the expiry timestamp.
+ * Stampede protection: implemented via {@see StampedeAwareTrait} (XFetch).
  *
- * @implements StampedeProtectionInterface<mixed>
+ * DIAG-03: when a connection tracker is wired (dev only), each command marks the
+ * shared connection open and closes it when the command returns.
  */
 final readonly class RedisCache implements CacheInterface, StampedeProtectionInterface
 {
     use StampedeAwareTrait;
 
-    public function __construct(
-        #[WorkerSafe(
-            reason: 'shared Redis connection: set()/setex() write through it to the backend; the property is readonly',
-        )]
-        private PredisClient $client,
-        private string $prefix = 'waffle:cache:',
-        private ?int $defaultTtl = null,
-        private ?ConnectionTrackerInterface $tracker = null,
-    ) {}
+    private RedisEntryStore $store;
 
-    /**
-     * DIAG-03: surface the worker-resident Redis connection to the tracer when one
-     * is wired (dev only). The connection is persistent — never closed per request
-     * — so the listener reports it informationally, not as a leak. Idempotent: keyed
-     * by the Predis client identity.
-     */
-    private function markConnection(): void
-    {
-        $this->tracker?->trackOpen('redis:' . spl_object_id($this->client), ConnectionKind::Redis);
+    private ClockInterface $clock;
+
+    public function __construct(
+        PredisClient $client,
+        string $prefix = 'waffle:cache:',
+        private ?int $defaultTtl = null,
+        ?ConnectionTrackerInterface $tracker = null,
+        ?ClockInterface $clock = null,
+    ) {
+        $this->store = new RedisEntryStore($client, $prefix, $tracker);
+        $this->clock = $clock ?? new SystemClock();
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function get(string $key, mixed $default = null): mixed
     {
-        $this->markConnection();
         KeyValidator::assertValid($key);
 
-        try {
-            $raw = $this->client->get($this->prefix . $key);
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
+        $raw = $this->store->read($key);
+        $entry = $raw === null ? null : EntryCodec::decode($raw);
 
-        if (!is_string($raw)) {
-            return $default;
-        }
-
-        $entry = $this->decodePayload($raw);
         return $entry === null ? $default : $entry['value'];
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function set(string $key, mixed $value, int|DateInterval|null $ttl = null): bool
     {
-        $this->markConnection();
         KeyValidator::assertValid($key);
 
-        return $this->writeEntry($key, $value, $this->resolveTtlSeconds($ttl), 0.0);
+        $now = $this->clock->now()->getTimestamp();
+        $expires = Expiry::at($ttl, $this->defaultTtl, $now);
+        $payload = EntryCodec::encode(['value' => $value, 'expires' => null, 'delta' => 0.0]);
+        if ($payload === null && !Expiry::isPast($expires, $now)) {
+            return false;
+        }
+        $this->store->write($key, $payload ?? '', $expires, $now);
+
+        return true;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function delete(string $key): bool
     {
-        $this->markConnection();
         KeyValidator::assertValid($key);
 
-        try {
-            $this->client->del([$this->prefix . $key]);
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
+        $this->store->remove([$key]);
         return true;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function clear(): bool
     {
-        $this->markConnection();
-
-        try {
-            $cursor = 0;
-            do {
-                /** @var array{0: string|int, 1: array<int, string>} $batch */
-                $batch = $this->client->scan($cursor, ['MATCH' => $this->prefix . '*', 'COUNT' => 500]);
-                $cursor = (int) $batch[0];
-                $keys = $batch[1];
-                if ($keys !== []) {
-                    $this->client->del($keys);
-                }
-            } while ($cursor !== 0);
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
+        $this->store->clear();
         return true;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function getMultiple(iterable $keys, mixed $default = null): iterable
     {
-        $this->markConnection();
         $validated = KeyValidator::assertValidAll($keys);
         if ($validated === []) {
             return [];
         }
 
-        try {
-            $prefixed = array_map(fn(string $k): string => $this->prefix . $k, $validated);
-            $values = $this->client->mget($prefixed);
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
-
         $result = [];
+        $payloads = $this->store->readMany($validated);
         foreach ($validated as $i => $key) {
-            $raw = $values[$i] ?? null;
-            $entry = is_string($raw) ? $this->decodePayload($raw) : null;
+            $raw = $payloads[$i] ?? null;
+            $entry = $raw === null ? null : EntryCodec::decode($raw);
             $result[$key] = $entry === null ? $default : $entry['value'];
         }
         return $result;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function setMultiple(iterable $values, int|DateInterval|null $ttl = null): bool
     {
-        $this->markConnection();
-        $ttlSeconds = $this->resolveTtlSeconds($ttl);
         $ok = true;
-        foreach ($values as $key => $value) {
-            if (!is_string($key)) {
-                throw new \Waffle\Commons\Cache\Exception\InvalidCacheKeyException(key: '', message: sprintf(
-                    'Cache key must be a string, got %s.',
-                    get_debug_type($key),
-                ));
-            }
-            $ok = $this->writeEntry($key, $value, $ttlSeconds, 0.0) && $ok;
+        foreach (KeyValuePairs::validated($values) as [$key, $value]) {
+            $ok = $this->set($key, $value, $ttl) && $ok;
         }
         return $ok;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function deleteMultiple(iterable $keys): bool
     {
-        $this->markConnection();
-        $validated = KeyValidator::assertValidAll($keys);
-        if ($validated === []) {
-            return true;
-        }
-        try {
-            $prefixed = array_map(fn(string $k): string => $this->prefix . $k, $validated);
-            $this->client->del($prefixed);
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
+        $this->store->remove(KeyValidator::assertValidAll($keys));
         return true;
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
     public function has(string $key): bool
     {
-        $this->markConnection();
         KeyValidator::assertValid($key);
 
-        try {
-            return $this->client->exists($this->prefix . $key) > 0;
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
+        return $this->store->exists($key);
     }
 
+    /** @throws CacheBackendUnavailableException When Redis cannot be reached. */
     #[\Override]
-    public function compute(string $key, callable $callback, int $ttl, float $beta = Constant::DEFAULT_BETA): mixed
-    {
-        $this->markConnection();
+    public function compute(
+        string $key,
+        callable $callback,
+        int $ttl,
+        float $beta = Constant::DEFAULT_BETA,
+    ): string|int|float|bool|array|null {
         KeyValidator::assertValid($key);
 
-        try {
-            $raw = $this->client->get($this->prefix . $key);
-            $remainingTtl = is_string($raw) ? $this->client->ttl($this->prefix . $key) : -2;
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
-
-        if (is_string($raw) && $remainingTtl > 0) {
-            $entry = $this->decodePayload($raw);
-            if ($entry !== null) {
-                $expiresAt = time() + $remainingTtl;
-                if (!$this->xfetchShouldRecompute($expiresAt, $entry['delta'], $beta)) {
-                    return $entry['value'];
-                }
+        $read = $this->store->readWithTtl($key);
+        $entry = $read === null ? null : EntryCodec::decode($read['payload']);
+        if ($read !== null && $entry !== null) {
+            // The remaining TTL, measured by Redis, placed on this host's own clock: skew-free.
+            $expiresAt = $read['ttlMs'] === null ? INF : microtime(true) + ($read['ttlMs'] / 1000);
+            if (!$this->xfetchShouldRecompute($expiresAt, $entry['delta'], $beta)) {
+                return $entry['value'];
             }
         }
 
-        $start = microtime(true);
-        $value = $callback();
-        $duration = microtime(true) - $start;
+        ['value' => $value, 'delta' => $duration] = $this->runComputeCallback($key, $callback);
 
-        $this->writeEntry($key, $value, $ttl, $duration);
+        $payload = EntryCodec::encode(['value' => $value, 'expires' => null, 'delta' => $duration]);
+        if ($payload === null) {
+            $this->store->remove([$key]);
+        } else {
+            $now = $this->clock->now()->getTimestamp();
+            $this->store->write($key, $payload, $now + $ttl, $now);
+        }
+
         return $value;
-    }
-
-    /** @return array{value: mixed, delta: float}|null */
-    private function decodePayload(string $raw): ?array
-    {
-        try {
-            /** @var mixed $decoded */
-            $decoded = json_decode($raw, associative: true, flags: JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return null;
-        }
-        if (!is_array($decoded) || !array_key_exists('value', $decoded)) {
-            return null;
-        }
-        $delta = array_key_exists('delta', $decoded) ? $decoded['delta'] : null;
-        return [
-            'value' => $decoded['value'],
-            'delta' => is_numeric($delta) ? (float) $delta : 0.0,
-        ];
-    }
-
-    #[WorkerSafe(
-        reason: 'writes the entry through the shared Redis connection to the backend; no worker memory is mutated',
-    )]
-    private function writeEntry(string $key, mixed $value, ?int $ttlSeconds, float $delta): bool
-    {
-        try {
-            $payload = json_encode(['value' => $value, 'delta' => $delta], JSON_THROW_ON_ERROR);
-        } catch (\JsonException) {
-            return false;
-        }
-        try {
-            if ($ttlSeconds !== null && $ttlSeconds > 0) {
-                $this->client->setex($this->prefix . $key, $ttlSeconds, $payload);
-            } else {
-                $this->client->set($this->prefix . $key, $payload);
-            }
-        } catch (PredisException $e) {
-            throw $this->backendUnavailable($e);
-        }
-        return true;
-    }
-
-    private function resolveTtlSeconds(int|DateInterval|null $ttl): ?int
-    {
-        if ($ttl === null) {
-            return $this->defaultTtl;
-        }
-        if (is_int($ttl)) {
-            return $ttl;
-        }
-        return new DateTimeImmutable()->add($ttl)->getTimestamp() - time();
-    }
-
-    private function backendUnavailable(Throwable $previous): CacheBackendUnavailableException
-    {
-        return new CacheBackendUnavailableException(
-            backend: Constant::BACKEND_REDIS,
-            message: 'Redis backend unavailable: ' . $previous->getMessage(),
-            previous: $previous,
-        );
     }
 }

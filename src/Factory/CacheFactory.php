@@ -11,6 +11,7 @@ use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Exception\InvalidCacheConfigurationException;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
 use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
@@ -20,13 +21,13 @@ use Waffle\Commons\Contracts\Data\Connection\ConnectionTrackerInterface;
  *
  * Kept parameter-driven (no `ConfigInterface` dependency) so the `cache` component remains
  * agnostic to how the host application stores configuration. The framework's
- * AppKernelFactory reads the YAML config and forwards an `array<string, mixed>`.
+ * AppKernelFactory reads the YAML config and forwards an `array<string, scalar|array|null>`.
  *
  * Adapter selection follows {@see Constant::BACKEND_ARRAY}, {@see Constant::BACKEND_FILE},
  * and {@see Constant::BACKEND_REDIS}. Any other identifier yields an
- * `InvalidArgumentException` listing the supported names.
+ * `InvalidCacheConfigurationException` listing the supported names.
  */
-final class CacheFactory
+final readonly class CacheFactory
 {
     /**
      * RFC-023 §3.2: on its own, Predis waits 5 s to connect and PHP's
@@ -41,38 +42,36 @@ final class CacheFactory
      *        adapter so its worker-resident connection is surfaced (dev only; null = off).
      */
     public function __construct(
-        private readonly ?ConnectionTrackerInterface $tracker = null,
+        private ?ConnectionTrackerInterface $tracker = null,
     ) {}
 
     /**
-     * @param array<string, mixed> $options Adapter-specific configuration.
+     * `$options` is a `#[\SensitiveParameter]`: the Redis DSN routinely carries a password, so no
+     * stack trace shows the argument.
+     *
+     * @param array<string, scalar|array|null> $options Adapter-specific configuration.
      *   - array  : `default_ttl?: int`
      *   - file   : `directory: string` (required), `default_ttl?: int`
      *   - redis  : `dsn?: string` (defaults to redis://localhost:6379; connect and
      *              read/write time out after 1 s unless the DSN sets them),
      *              `prefix?: string`, `default_ttl?: int`
      *
-     * @throws CacheBackendUnavailableException When a backend cannot be instantiated
-     *                                          (e.g. missing required option, unreachable storage).
-     * @throws InvalidArgumentException         When `$adapter` is not a supported identifier.
+     * @throws CacheBackendUnavailableException   When a backend cannot be instantiated
+     *                                            (e.g. missing required option, unreachable storage).
+     * @throws InvalidCacheConfigurationException When `$adapter` is not a supported identifier, or Predis cannot
+     *                                            parse the Redis DSN.
      */
-    public function create(string $adapter, array $options = []): CacheInterface
+    public function create(string $adapter, #[\SensitiveParameter] array $options = []): CacheInterface
     {
         return match ($adapter) {
             Constant::BACKEND_ARRAY => new ArrayCache(defaultTtl: $this->intOrNull($options, 'default_ttl')),
             Constant::BACKEND_FILE => $this->createFile($options),
             Constant::BACKEND_REDIS => $this->createRedis($options),
-            default => throw new InvalidArgumentException(sprintf(
-                'Unknown cache adapter "%s". Supported: "%s", "%s", "%s".',
-                $adapter,
-                Constant::BACKEND_ARRAY,
-                Constant::BACKEND_FILE,
-                Constant::BACKEND_REDIS,
-            )),
+            default => throw InvalidCacheConfigurationException::unknownAdapter($adapter),
         };
     }
 
-    /** @param array<string, mixed> $options */
+    /** @param array<string, scalar|array|null> $options */
     private function createFile(array $options): FileCache
     {
         $directory = $options['directory'] ?? null;
@@ -86,12 +85,11 @@ final class CacheFactory
         return new FileCache(baseDir: $directory, defaultTtl: $this->intOrNull($options, 'default_ttl'));
     }
 
-    /** @param array<string, mixed> $options */
-    private function createRedis(array $options): RedisCache
+    /** @param array<string, scalar|array|null> $options */
+    private function createRedis(#[\SensitiveParameter] array $options): RedisCache
     {
         $dsn = $options['dsn'] ?? null;
-        $parsed = is_string($dsn) && $dsn !== '' ? Parameters::parse($dsn) : [];
-        $parameters = (is_array($parsed) ? $parsed : [])
+        $parameters = (is_string($dsn) && $dsn !== '' ? self::parseDsn($dsn) : [])
         + [
             'timeout' => self::REDIS_TIMEOUT,
             'read_write_timeout' => self::REDIS_TIMEOUT,
@@ -107,7 +105,44 @@ final class CacheFactory
         );
     }
 
-    /** @param array<string, mixed> $options */
+    /**
+     * Predis's own refusal quotes the URI, password included, so it is replaced, not chained:
+     * the message names no part of the DSN and the trace starts here, where the DSN is a
+     * sensitive argument.
+     *
+     * @return array<string, scalar|null|array<array-key, scalar|null>> the connection parameters, with their nested
+     *         options (TLS: `ssl[cafile]`) one level deep, as Predis parsed them.
+     * @throws InvalidCacheConfigurationException When Predis cannot parse the DSN.
+     */
+    private static function parseDsn(#[\SensitiveParameter] string $dsn): array
+    {
+        try {
+            $parsed = Parameters::parse($dsn);
+        } catch (InvalidArgumentException) {
+            throw InvalidCacheConfigurationException::unreadableDsn();
+        }
+        $parameters = [];
+        foreach (is_array($parsed) ? $parsed : [] as $name => $value) {
+            if (!is_string($name)) {
+                continue;
+            }
+            if (is_scalar($value) || $value === null) {
+                $parameters[$name] = $value;
+            } elseif (is_array($value)) {
+                $options = [];
+                foreach ($value as $key => $option) {
+                    if (is_scalar($option) || $option === null) {
+                        $options[$key] = $option;
+                    }
+                }
+                $parameters[$name] = $options;
+            }
+        }
+
+        return $parameters;
+    }
+
+    /** @param array<string, scalar|array|null> $options */
     private function intOrNull(array $options, string $key): ?int
     {
         $value = $options[$key] ?? null;

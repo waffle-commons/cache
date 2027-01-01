@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Pool\CacheItem;
 use Waffle\Commons\Cache\Pool\CachePool;
+use Waffle\Commons\Contracts\Cache\CacheInterface;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(CachePool::class)]
@@ -174,6 +175,24 @@ final class CachePoolTest extends AbstractTestCase
     {
         $pool = new CachePool(new ArrayCache());
         $pool->reset();
+        static::assertTrue($pool->commit());
+    }
+
+    public function testResetWhoseFlushThrowsStillEmptiesTheDeferredBuffer(): void
+    {
+        $store = static::createStub(CacheInterface::class);
+        $store->method('set')->willThrowException(new \RuntimeException('backend down'));
+        $pool = new CachePool($store);
+        $pool->saveDeferred(new CacheItem('pending')->set('v'));
+
+        try {
+            $pool->reset();
+            static::fail('reset() must let the flush failure surface.');
+        } catch (\RuntimeException $e) {
+            static::assertSame('backend down', $e->getMessage());
+        }
+
+        // Nothing is left for the next request: an empty buffer commits without touching the store.
         static::assertTrue($pool->commit());
     }
 }

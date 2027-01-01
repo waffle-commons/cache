@@ -8,9 +8,15 @@ use DateInterval;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Exception\InvalidCacheKeyException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(ArrayCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
 final class ArrayCacheTest extends AbstractTestCase
 {
     public function testGetReturnsDefaultWhenMissing(): void

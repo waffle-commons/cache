@@ -46,7 +46,7 @@ final class KeyValidator
     /**
      * Asserts every key in an iterable. Used by `getMultiple`/`setMultiple`/`deleteMultiple`.
      *
-     * @param iterable<mixed> $keys
+     * @param iterable $keys the keys as PSR-16 hands them; an element that is not a string is refused.
      * @return list<string> the validated keys as a list (allows callers to rely on indexable access).
      * @throws InvalidCacheKeyException when a key is non-string or invalid.
      */

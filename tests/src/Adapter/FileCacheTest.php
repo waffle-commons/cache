@@ -7,9 +7,17 @@ namespace WaffleTests\Commons\Cache\Adapter;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Internal\EntryCodec;
+use Waffle\Commons\Cache\Internal\Expiry;
+use Waffle\Commons\Cache\Internal\FileEntryStore;
+use Waffle\Commons\Cache\Internal\KeyValuePairs;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(FileCache::class)]
+#[CoversClass(EntryCodec::class)]
+#[CoversClass(Expiry::class)]
+#[CoversClass(KeyValuePairs::class)]
+#[CoversClass(FileEntryStore::class)]
 final class FileCacheTest extends AbstractTestCase
 {
     private string $dir = '';
@@ -36,6 +44,16 @@ final class FileCacheTest extends AbstractTestCase
 
         // New instance reading the same dir — verifies file persistence.
         static::assertSame(['name' => 'Alice'], new FileCache($this->dir)->get('user.42'));
+    }
+
+    public function testAValueThatCannotBeEncodedIsNotStoredAndLeavesNoFile(): void
+    {
+        $cache = new FileCache($this->dir);
+
+        static::assertFalse($cache->set('bad', "invalid \xB1\x31 utf-8"), 'Invalid UTF-8 cannot be encoded.');
+        static::assertNull($cache->get('bad'));
+        $leftovers = glob($this->dir . '/*/*.tmp');
+        static::assertSame([], $leftovers === false ? [] : $leftovers, 'No temporary file is left.');
     }
 
     public function testDeleteAndClear(): void

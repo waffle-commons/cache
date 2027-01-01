@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace WaffleTests\Commons\Cache\Factory;
 
-use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use Predis\Client as PredisClient;
 use Predis\Connection\NodeConnectionInterface;
@@ -13,12 +12,16 @@ use Waffle\Commons\Cache\Adapter\ArrayCache;
 use Waffle\Commons\Cache\Adapter\FileCache;
 use Waffle\Commons\Cache\Adapter\RedisCache;
 use Waffle\Commons\Cache\Exception\CacheBackendUnavailableException;
+use Waffle\Commons\Cache\Exception\InvalidCacheConfigurationException;
 use Waffle\Commons\Cache\Factory\CacheFactory;
+use Waffle\Commons\Cache\Internal\RedisEntryStore;
 use Waffle\Commons\Contracts\Cache\CacheInterface;
 use Waffle\Commons\Contracts\Cache\Constant;
+use Waffle\Commons\Contracts\Cache\Exception\CacheExceptionInterface;
 use WaffleTests\Commons\Cache\AbstractTestCase;
 
 #[CoversClass(CacheFactory::class)]
+#[CoversClass(InvalidCacheConfigurationException::class)]
 final class CacheFactoryTest extends AbstractTestCase
 {
     private string $dir = '';
@@ -121,6 +124,28 @@ final class CacheFactoryTest extends AbstractTestCase
         static::assertSame('4', $parameters['read_write_timeout'] ?? null);
     }
 
+    /**
+     * The DSN's nested options (TLS: `ssl[cafile]`, `ssl[verify_peer]`) reach the client as Predis parsed them; the
+     * parse that keeps the password out of a refusal must not drop them (a private CA would then be refused).
+     */
+    public function testTheTlsOptionsOfTheDsnAreKept(): void
+    {
+        $cache = new CacheFactory()->create(Constant::BACKEND_REDIS, [
+            'dsn' => 'tls://waffle-redis:6380?ssl[cafile]=/etc/ssl/ca.pem&ssl[verify_peer]=1',
+        ]);
+        static::assertInstanceOf(RedisCache::class, $cache);
+        $store = new ReflectionProperty(RedisCache::class, 'store')->getValue($cache);
+        static::assertInstanceOf(RedisEntryStore::class, $store);
+        $client = new ReflectionProperty(RedisEntryStore::class, 'client')->getValue($store);
+        static::assertInstanceOf(PredisClient::class, $client);
+        $connection = $client->getConnection();
+        static::assertInstanceOf(NodeConnectionInterface::class, $connection);
+
+        $all = $connection->getParameters()->toArray();
+        static::assertIsArray($all);
+        static::assertSame(['cafile' => '/etc/ssl/ca.pem', 'verify_peer' => '1'], $all['ssl'] ?? null);
+    }
+
     public function testWithoutADsnTheTimeoutsStillApply(): void
     {
         $parameters = self::redisParameters(new CacheFactory()->create(Constant::BACKEND_REDIS, []));
@@ -137,7 +162,9 @@ final class CacheFactoryTest extends AbstractTestCase
     private static function redisParameters(CacheInterface $cache): array
     {
         static::assertInstanceOf(RedisCache::class, $cache);
-        $client = new ReflectionProperty(RedisCache::class, 'client')->getValue($cache);
+        $store = new ReflectionProperty(RedisCache::class, 'store')->getValue($cache);
+        static::assertInstanceOf(RedisEntryStore::class, $store);
+        $client = new ReflectionProperty(RedisEntryStore::class, 'client')->getValue($store);
         static::assertInstanceOf(PredisClient::class, $client);
         $connection = $client->getConnection();
         static::assertInstanceOf(NodeConnectionInterface::class, $connection);
@@ -156,7 +183,7 @@ final class CacheFactoryTest extends AbstractTestCase
 
     public function testUnknownAdapterRejected(): void
     {
-        $this->expectException(InvalidArgumentException::class);
+        $this->expectException(InvalidCacheConfigurationException::class);
         $this->expectExceptionMessage('Unknown cache adapter "memcached"');
         new CacheFactory()->create('memcached');
     }
@@ -170,5 +197,59 @@ final class CacheFactoryTest extends AbstractTestCase
 
         $cache->set('lasting', 'value');
         static::assertSame('value', $cache->get('lasting'));
+    }
+
+    /** Predis names the DSN it refuses, password included: the factory's exception names none of it. */
+    public function testARefusedDsnNeverReachesTheMessageOrTheTrace(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            new CacheFactory()->create(Constant::BACKEND_REDIS, ['dsn' => 'redis://:Pa55w0rdXyz@host:99999999']);
+            static::fail('An invalid DSN must be refused.');
+        } catch (\InvalidArgumentException $e) {
+            $text = $e->getMessage() . "\n" . $e->getTraceAsString();
+            foreach (['Pa55w0rdXyz', 'Pa55', 'w0rd', 'Xyz', 'redis://', 'host:99999999'] as $fragment) {
+                static::assertStringNotContainsString($fragment, $text);
+            }
+            static::assertNull($e->getPrevious());
+            static::assertStringContainsString('Redis', $e->getMessage());
+            static::assertInstanceOf(InvalidCacheConfigurationException::class, $e);
+            static::assertInstanceOf(CacheExceptionInterface::class, $e);
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
+        }
+    }
+
+    /** The options carry the Redis DSN, password included: no trace frame may hold them. */
+    public function testATraceNeverHoldsTheOptions(): void
+    {
+        $previous = ini_set('zend.exception_ignore_args', '0');
+
+        try {
+            new CacheFactory()->create(Constant::BACKEND_REDIS, ['dsn' => 'redis://:s3cret@host:99999999']);
+            static::fail('An invalid DSN must be refused.');
+        } catch (\InvalidArgumentException $e) {
+            $functions = [];
+            foreach ($e->getTrace() as $frame) {
+                if (($frame['class'] ?? '') !== CacheFactory::class) {
+                    continue;
+                }
+                $functions[] = $frame['function'];
+                $args = $frame['args'] ?? [];
+                static::assertInstanceOf(\SensitiveParameterValue::class, end($args));
+            }
+            static::assertSame(['parseDsn', 'createRedis', 'create'], $functions);
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous === false ? '1' : $previous);
+        }
+    }
+
+    public function testFactoryIsAFinalReadonlyClass(): void
+    {
+        $reflection = new \ReflectionClass(CacheFactory::class);
+
+        static::assertTrue($reflection->isFinal());
+        static::assertTrue($reflection->isReadOnly());
     }
 }
